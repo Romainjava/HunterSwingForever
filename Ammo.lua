@@ -40,7 +40,7 @@ local function ItemInfo(itemID)
 	if not itemID then
 		return nil
 	end
-	local func = C_Item and C_Item.GetItemInfo
+	local func = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
 	if type(func) ~= "function" then
 		return nil
 	end
@@ -78,12 +78,36 @@ local function StackSize(itemID)
 	return 200
 end
 
+local function BagInventorySlot(bag)
+	local func = (C_Container and C_Container.ContainerIDToInventoryID) or _G.ContainerIDToInventoryID
+	if type(func) == "function" then
+		local ok, value = ns.SafeCall(func, bag)
+		local slot = ok and ns.PlainNumber(value) or nil
+		if slot and slot > 0 then
+			return slot
+		end
+	end
+	return 19 + bag
+end
+
 local function BagItemID(bag)
-	local ok, value = ns.SafeCall(_G.GetInventoryItemID, "player", 19 + bag)
+	local ok, value = ns.SafeCall(_G.GetInventoryItemID, "player", BagInventorySlot(bag))
 	if not ok then
 		return nil
 	end
 	return ns.PlainNumber(value)
+end
+
+local function BagFamilyType(bag)
+	local func = (C_Container and C_Container.GetContainerNumFreeSlots) or _G.GetContainerNumFreeSlots
+	if type(func) ~= "function" then
+		return nil
+	end
+	local ok, _, bagType = ns.SafeCall(func, bag)
+	if not ok then
+		return nil
+	end
+	return ns.PlainNumber(bagType)
 end
 
 local function ContainerSlots(bag)
@@ -95,19 +119,46 @@ local function ContainerSlots(bag)
 	return ns.PlainNumber(value)
 end
 
-local function QuiverCapacity(ammoID)
+local function MatchesAmmoKind(kind, isArrowBag, isBulletBag)
+	if kind == "arrow" then
+		return isArrowBag
+	end
+	if kind == "bullet" then
+		return isBulletBag
+	end
+	return isArrowBag or isBulletBag
+end
+
+local function IsAmmoBag(bag, kind)
+	local bagType = BagFamilyType(bag)
+	if bagType ~= nil then
+		return MatchesAmmoKind(kind, bagType == 1, bagType == 2)
+	end
+	local itemID = BagItemID(bag)
+	if not itemID then
+		return false
+	end
+	local info = ItemInfo(itemID)
+	if not info then
+		return false
+	end
+	if info.classID == 11 then
+		if info.subclassID == 2 or info.subclassID == 3 then
+			return MatchesAmmoKind(kind, info.subclassID == 2, info.subclassID == 3)
+		end
+		return true
+	end
+	return info.itemType == "Quiver"
+end
+
+local function QuiverCapacity(ammoID, kind)
 	local stack = StackSize(ammoID)
 	local slots = 0
 	for bag = 1, 4 do
-		local itemID = BagItemID(bag)
-		if itemID then
-			local info = ItemInfo(itemID)
-			local isQuiver = info and (info.classID == 11 or info.itemType == "Quiver")
-			if isQuiver then
-				local count = ContainerSlots(bag)
-				if count and count > 0 then
-					slots = slots + count
-				end
+		if IsAmmoBag(bag, kind) then
+			local count = ContainerSlots(bag)
+			if count and count > 0 then
+				slots = slots + count
 			end
 		end
 	end
@@ -158,7 +209,7 @@ function ns.UpdateAmmo(now)
 
 	local itemID, info = EquippedAmmo()
 	ammo.kind = AmmoKind(info)
-	ammo.capacity = QuiverCapacity(itemID)
+	ammo.capacity = QuiverCapacity(itemID, ammo.kind)
 
 	local okTexture, texture = ns.SafeCall(_G.GetInventoryItemTexture, "player", 0)
 	local validTex = okTexture and not ns.IsSecret(texture) and (type(texture) == "string" or type(texture) == "number")

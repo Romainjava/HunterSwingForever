@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.2 - 2026-11-29
+
+### Bugfix
+- Fixed ammo percentage ignoring equipped quivers and ammo pouches on WoW Classic Forever (`16001`) due to modern bag inventory slots (`31..34` via `ContainerIDToInventoryID` instead of `20..23`). Capacity now detects quivers (`bagType == 1`) and ammo pouches (`bagType == 2`) directly via `C_Container.GetContainerNumFreeSlots`, with `ContainerIDToInventoryID` as fallback.
+
+### Français
+
+#### Corrections
+- Correction du pourcentage de munitions qui ignorait les carquois et gibernes équipés sur WoW Classic Forever (`16001`) à cause des nouveaux slots d'inventaire des sacs (`31..34` via `ContainerIDToInventoryID` au lieu de `20..23`). La capacité détecte désormais directement les carquois (`bagType == 1`) et gibernes (`bagType == 2`) via `C_Container.GetContainerNumFreeSlots`, avec `ContainerIDToInventoryID` en secours.
+
 ## 1.1.1 - 2026-11-29
 
 ### New
