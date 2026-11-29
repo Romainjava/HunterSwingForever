@@ -377,7 +377,7 @@ local function BuildWindow()
 	end
 	options.frame = frame
 
-	frame:SetSize(916, 622)
+	frame:SetSize(916, 676)
 	frame:SetPoint("CENTER", UIParent, "CENTER", 0, 80)
 	frame:SetFrameStrata("DIALOG")
 	frame:SetToplevel(true)
@@ -451,6 +451,16 @@ local function BuildWindow()
 		ns.OnSettingChanged()
 	end)
 
+	local styleGuide = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	styleGuide:SetSize(110, 22)
+	styleGuide:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 294, 14)
+	styleGuide:SetText("Style chooser")
+	styleGuide:SetScript("OnClick", function()
+		if ns.ShowUpdatePopup then
+			ns.ShowUpdatePopup(true)
+		end
+	end)
+
 	local done = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
 	done:SetSize(90, 22)
 	done:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -18, 14)
@@ -461,7 +471,7 @@ local function BuildWindow()
 
 	local hint = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 	hint:SetPoint("BOTTOM", frame, "BOTTOM", 0, 42)
-	hint:SetText("Drag the bar to move it while this window is open.")
+	hint:SetText("Drag the bar (or range badge when Detached) while this window is open.")
 
 	local function NewColumn(x)
 		return { frame = frame, x = x, y = -36 }
@@ -504,26 +514,27 @@ local function BuildWindow()
 
 	local left = NewColumn(18)
 	Heading(left, "Layout & size")
-	Choice(left, "Layout", "layout", ns.LAYOUTS)
+	Choice(left, "Layout", "layout", ns.LAYOUTS, "Clean shows only the main green-to-red bar with embedded icon, timer and ammo. Standard keeps the status line and stand-still bar.")
+	Choice(left, "Bar icon", "barIcon", ns.BAR_ICONS, "Icon inside the left edge of the bar (equipped ranged weapon / Auto Shot, Aimed Shot crosshair, or off).")
 	Slider(left, "width", "Length", 100, 500, 5)
 	Slider(left, "barHeight", "Thickness", 4, 40, 1)
 	Slider(left, "opacity", "Opacity", 20, 100, 5, "%")
 	Slider(left, "windowExtra", "Stand-still window adjust", -200, 300, 10, " ms")
-	Space(left, 6)
+	Space(left, 4)
 	Heading(left, "Timing")
 	CheckRow(left, "addPing", "Add my ping to the window", "Your 'stopped moving' reaches the server one ping later, so the red window grows by your world latency. Used until the addon has measured your real stand-still time on a few shots.")
 	CheckRow(left, "retryModel", "0.5 s retry", "A shot refused because you were still moving is tried again 0.5 s later: the bar waits for that retry instead of predicting a shot you cannot make.",
 		"hasteWindup", "Haste wind-up", "Rapid Fire and Quick Shots shorten the 0.5 s wind-up, so the red window and the learned stand-still time shrink with it.")
 	CheckRow(left, "meleeResetsRanged", "Melee restarts the timer", "A main-hand or off-hand swing starts a new Auto Shot swing, so the bar counts from that swing instead of waiting on a late shot.")
 	CheckRow(left, "feignResetsRanged", "Feign Death restarts the timer", "Casting Feign Death restarts the Auto Shot swing.")
-	Space(left, 8)
+	Space(left, 4)
 	Heading(left, "Ammo vendors on the map")
 	CheckRow(left, "vendorPins", "World map", "Every NPC that sells arrows or bullets, coloured by faction. Hover for what they sell, click for a waypoint.",
 		"vendorMinimap", "Minimap", "The same vendors on the minimap when they are near you. Hidden in combat. Click one for a waypoint.")
 	CheckRow(left, "vendorContinent", "Continent maps", "Also show them, smaller, on Kalimdor and the Eastern Kingdoms.",
 		"vendorNeutral", "|cffffd140Neutral|r", "Goblin towns, Argent Dawn, Cenarion Circle and the like: open to both sides.")
 	CheckRow(left, "vendorOtherFaction", "Other faction", "Also show the other side's vendors. They will not sell to you. Your own side is always shown.")
-	Space(left, 4)
+	Space(left, 2)
 	Choice(left, "Ammo type", "vendorAmmo", ns.VENDOR_AMMO_MODES)
 
 	local middle = NewColumn(320)
@@ -553,13 +564,16 @@ local function BuildWindow()
 	Choice(right, "Ammo", "ammoDisplay", ns.AMMO_MODES)
 	Space(right, 10)
 	Heading(right, "Range check")
-	CheckRow(right, "rangeEnabled", "Enabled", "In range / Too close (dead zone) / Out of range for a hostile target.",
-		"rangeText", "Show text", "In range / Too close / Out of range. Off: only the coloured dot and the distance.")
+	CheckRow(right, "rangeEnabled", "Enabled", "Reactive Forever range bands: Melee, Dead Zone, 10-35 yd, Max Range, Sniper Shot, Hunter's Mark, Out of Range.",
+		"rangeText", "Show band label", "Show MELEE / DEAD ZONE / MAX RANGE / OUT OF RANGE. Off: yards only.")
 	CheckRow(right, "rangeCombatOnly", "Only in combat", nil,
-		"rangeWhenIdle", "When not shooting", "Also show it while Auto Shot is off, so you can check before you pull.")
+		"rangeWhenIdle", "When idle", "Also show it while Auto Shot is off, so you can check range before you pull.")
+	CheckRow(right, "rangeSniperPips", "Sniper Shot pips", "Show 3 gold pips beside the range indicator for Sniper Shot charges (3 shots or 10 s).",
+		"rangeAutoMeleeStop", "Stop melee in DZ", "Sets autoRangedCombat to 0 in Melee or Dead Zone and back to 1 outside, preventing accidental melee auto-swap.")
 	Space(right, 6)
+	Choice(right, "Style", "rangeStyle", ns.RANGE_STYLES)
 	Choice(right, "Position", "rangePosition", ns.RANGE_POSITIONS)
-	Choice(right, "Distance", "rangeDistance", ns.DISTANCE_MODES)
+	Choice(right, "Display", "rangeDistance", ns.DISTANCE_MODES)
 
 	function frame:Refresh()
 		for _, refresh in ipairs(options.refreshers) do
@@ -595,6 +609,345 @@ function ns.ToggleOptions()
 		ns.CloseOptions()
 	else
 		ns.OpenOptions()
+	end
+end
+
+local function SolidBox(parent, layer, r, g, b, a)
+	local tex = parent:CreateTexture(nil, layer)
+	if type(tex.SetColorTexture) == "function" then
+		tex:SetColorTexture(r, g, b, a or 1)
+	else
+		tex:SetTexture("Interface\\Buttons\\WHITE8X8")
+		tex:SetVertexColor(r, g, b, a or 1)
+	end
+	return tex
+end
+
+local function FrameOutline(parent, r, g, b, a)
+	local top = SolidBox(parent, "BORDER", r, g, b, a)
+	top:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, 0)
+	top:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, 0)
+	top:SetHeight(1)
+	local bottom = SolidBox(parent, "BORDER", r, g, b, a)
+	bottom:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 0, 0)
+	bottom:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", 0, 0)
+	bottom:SetHeight(1)
+	local left = SolidBox(parent, "BORDER", r, g, b, a)
+	left:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, 0)
+	left:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 0, 0)
+	left:SetWidth(1)
+	local right = SolidBox(parent, "BORDER", r, g, b, a)
+	right:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, 0)
+	right:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", 0, 0)
+	right:SetWidth(1)
+end
+
+local function PreviewIconTexture()
+	if type(GetInventoryItemTexture) == "function" then
+		local ok, tex = pcall(GetInventoryItemTexture, "player", 18)
+		if ok and tex and not ns.IsSecret(tex) then
+			return tex
+		end
+	end
+	if C_Spell and type(C_Spell.GetSpellTexture) == "function" then
+		local ok, tex = pcall(C_Spell.GetSpellTexture, 75)
+		if ok and tex and not ns.IsSecret(tex) then
+			return tex
+		end
+	end
+	return "Interface\\Icons\\INV_Weapon_Bow_07"
+end
+
+local function BuildUpdatePopup()
+	if options.welcome then
+		return options.welcome
+	end
+
+	local frame
+	for _, template in ipairs({ "DefaultPanelFlatTemplate", "BasicFrameTemplateWithInset" }) do
+		local ok, created = pcall(CreateFrame, "Frame", "HunterSwingForeverWelcome", UIParent, template)
+		if ok and created then
+			frame = created
+			break
+		end
+	end
+	if not frame or not (frame.NineSlice or frame.Bg or frame.Inset) then
+		frame = CreateFrame("Frame", "HunterSwingForeverWelcome", UIParent)
+		local bg = SolidBox(frame, "BACKGROUND", 0.06, 0.06, 0.07, 0.96)
+		bg:SetAllPoints(frame)
+	end
+	options.welcome = frame
+
+	frame:SetSize(580, 412)
+	frame:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
+	frame:SetFrameStrata("DIALOG")
+	frame:SetToplevel(true)
+	frame:SetClampedToScreen(true)
+	frame:SetMovable(true)
+	frame:EnableMouse(true)
+	frame:RegisterForDrag("LeftButton")
+	frame:SetScript("OnDragStart", function(self)
+		self:StartMoving()
+	end)
+	frame:SetScript("OnDragStop", function(self)
+		self:StopMovingOrSizing()
+	end)
+
+	local title = "Hunter Swing Forever — What's New"
+	if type(frame.SetTitle) == "function" then
+		frame:SetTitle(title)
+	elseif frame.TitleContainer and frame.TitleContainer.TitleText then
+		frame.TitleContainer.TitleText:SetText(title)
+	elseif frame.TitleText then
+		frame.TitleText:SetText(title)
+	else
+		local fs = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		fs:SetPoint("TOP", frame, "TOP", 0, -6)
+		fs:SetText(title)
+	end
+
+	if not frame.CloseButton then
+		local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
+		close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+	end
+
+	local escapeList = _G.UISpecialFrames
+	if type(escapeList) == "table" and type(tinsert) == "function" then
+		tinsert(escapeList, "HunterSwingForeverWelcome")
+	end
+
+	frame:SetScript("OnHide", function()
+		if ns.db then
+			ns.db.whatsNewSeen = ns.WHATS_NEW_VERSION
+		end
+	end)
+
+	local heading = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+	heading:SetPoint("TOPLEFT", frame, "TOPLEFT", 22, -38)
+	heading:SetText("New Clean HUD & Reactive Forever Range Check")
+
+	local subtitle = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	subtitle:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -6)
+	subtitle:SetWidth(536)
+	subtitle:SetJustifyH("LEFT")
+	subtitle:SetText("Faster 20 Hz Forever range bands (Melee, Dead Zone, 8-35 yd, Max, Sniper + 3 pips, Out of Range) are now live. Your current Classic setup is untouched — pick the layout you prefer:")
+
+	local function MakeCard(x, titleText, badgeText, borderR, borderG, borderB)
+		local card = CreateFrame("Frame", nil, frame)
+		card:SetSize(262, 224)
+		card:SetPoint("TOPLEFT", frame, "TOPLEFT", x, -104)
+		local bg = SolidBox(card, "BACKGROUND", 0.08, 0.08, 0.10, 0.92)
+		bg:SetAllPoints(card)
+		FrameOutline(card, borderR, borderG, borderB, 0.9)
+
+		local ct = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		ct:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -10)
+		ct:SetText(titleText)
+
+		if badgeText then
+			local badge = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			badge:SetPoint("TOPRIGHT", card, "TOPRIGHT", -12, -11)
+			badge:SetText("|cff5cd178" .. badgeText .. "|r")
+		end
+
+		local stage = CreateFrame("Frame", nil, card)
+		stage:SetSize(238, 86)
+		stage:SetPoint("TOP", card, "TOP", 0, -32)
+		local sbg = SolidBox(stage, "BACKGROUND", 0.12, 0.11, 0.10, 1)
+		sbg:SetAllPoints(stage)
+		FrameOutline(stage, 0.22, 0.22, 0.24, 1)
+
+		local desc = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		desc:SetPoint("TOPLEFT", stage, "BOTTOMLEFT", 2, -10)
+		desc:SetWidth(234)
+		desc:SetJustifyH("LEFT")
+		return card, stage, desc
+	end
+
+	local classicCard, classicStage, classicDesc = MakeCard(20, "Classic HUD", "Current", 0.30, 0.32, 0.36)
+	classicDesc:SetText("Keeps the original HSF look: status text above, slim stand-still bar below, weapon speed, shots-to-kill, and classic range text.")
+
+	local cBar = CreateFrame("Frame", nil, classicStage)
+	cBar:SetSize(188, 10)
+	cBar:SetPoint("CENTER", classicStage, "CENTER", 0, 2)
+	local cTrack = SolidBox(cBar, "BACKGROUND", 0.07, 0.07, 0.08, 1)
+	cTrack:SetAllPoints(cBar)
+	local cZone = SolidBox(cBar, "BACKGROUND", 0.42, 0.11, 0.08, 0.95)
+	cZone:SetPoint("TOPRIGHT", cBar, "TOPRIGHT", 0, 0)
+	cZone:SetPoint("BOTTOMRIGHT", cBar, "BOTTOMRIGHT", 0, 0)
+	cZone:SetWidth(46)
+	local cFill = SolidBox(cBar, "ARTWORK", 0.36, 0.82, 0.47, 1)
+	cFill:SetPoint("TOPLEFT", cBar, "TOPLEFT", 0, 0)
+	cFill:SetPoint("BOTTOMLEFT", cBar, "BOTTOMLEFT", 0, 0)
+	cFill:SetWidth(114)
+	FrameOutline(cBar, 0, 0, 0, 1)
+
+	local cStatus = classicStage:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	cStatus:SetPoint("BOTTOMLEFT", cBar, "TOPLEFT", 0, 3)
+	cStatus:SetText("|cff5cd178MOVE|r")
+	local cTimer = classicStage:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	cTimer:SetPoint("BOTTOMRIGHT", cBar, "TOPRIGHT", 0, 3)
+	cTimer:SetText("|cff63d47b84%|r  1.1")
+
+	local cStand = CreateFrame("Frame", nil, classicStage)
+	cStand:SetSize(188, 4)
+	cStand:SetPoint("TOPLEFT", cBar, "BOTTOMLEFT", 0, -3)
+	local cStandFill = SolidBox(cStand, "ARTWORK", 0.36, 0.82, 0.47, 1)
+	cStandFill:SetAllPoints(cStand)
+	FrameOutline(cStand, 0, 0, 0, 1)
+
+	local cInfo = classicStage:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	cInfo:SetPoint("TOPLEFT", cStand, "BOTTOMLEFT", 0, -4)
+	cInfo:SetText("2.90s  ~4 shots")
+	local cRange = classicStage:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	cRange:SetPoint("TOPRIGHT", cStand, "BOTTOMRIGHT", 0, -4)
+	cRange:SetText("|cffffaa33Too close 5-8 yd|r")
+
+	local keepBtn = CreateFrame("Button", nil, classicCard, "UIPanelButtonTemplate")
+	keepBtn:SetSize(166, 24)
+	keepBtn:SetPoint("BOTTOM", classicCard, "BOTTOM", 0, 12)
+	keepBtn:SetText("Keep Classic")
+	keepBtn:SetScript("OnClick", function()
+		if ns.db then
+			ns.db.whatsNewSeen = ns.WHATS_NEW_VERSION
+		end
+		frame:Hide()
+	end)
+
+	local cleanCard, cleanStage, cleanDesc = MakeCard(298, "Clean + Range Pill", "NEW", 0.36, 0.82, 0.47)
+	cleanDesc:SetText("Single sleek bar with your weapon / Auto Shot icon, inside ammo & timer, no bottom clutter, and a high-visibility range pill above.")
+
+	local nPill = CreateFrame("Frame", nil, cleanStage)
+	nPill:SetSize(124, 19)
+	nPill:SetPoint("CENTER", cleanStage, "CENTER", 0, 15)
+	local nPillBg = SolidBox(nPill, "BACKGROUND", 0.85, 0.22, 0.16, 0.96)
+	nPillBg:SetAllPoints(nPill)
+	FrameOutline(nPill, 0, 0, 0, 1)
+	local nPillText = nPill:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	nPillText:SetPoint("CENTER", nPill, "CENTER", 0, 0)
+	nPillText:SetText("DEAD ZONE  5-8 yd")
+
+	local nBar = CreateFrame("Frame", nil, cleanStage)
+	nBar:SetSize(192, 18)
+	nBar:SetPoint("CENTER", cleanStage, "CENTER", 0, -14)
+	local nTrack = SolidBox(nBar, "BACKGROUND", 0.07, 0.07, 0.08, 1)
+	nTrack:SetAllPoints(nBar)
+	local nIcon = nBar:CreateTexture(nil, "ARTWORK")
+	nIcon:SetSize(18, 18)
+	nIcon:SetPoint("TOPLEFT", nBar, "TOPLEFT", 0, 0)
+	nIcon:SetTexture(PreviewIconTexture())
+	nIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	frame.cleanPreviewIcon = nIcon
+	local nIconDiv = SolidBox(nBar, "OVERLAY", 0, 0, 0, 1)
+	nIconDiv:SetPoint("TOPLEFT", nBar, "TOPLEFT", 18, 0)
+	nIconDiv:SetPoint("BOTTOMLEFT", nBar, "BOTTOMLEFT", 18, 0)
+	nIconDiv:SetWidth(1)
+	local nZone = SolidBox(nBar, "BACKGROUND", 0.48, 0.11, 0.08, 0.95)
+	nZone:SetPoint("TOPRIGHT", nBar, "TOPRIGHT", 0, 0)
+	nZone:SetPoint("BOTTOMRIGHT", nBar, "BOTTOMRIGHT", 0, 0)
+	nZone:SetWidth(44)
+	local nFill = SolidBox(nBar, "ARTWORK", 0.36, 0.82, 0.47, 1)
+	nFill:SetPoint("TOPLEFT", nBar, "TOPLEFT", 19, 0)
+	nFill:SetPoint("BOTTOMLEFT", nBar, "BOTTOMLEFT", 19, 0)
+	nFill:SetWidth(100)
+	FrameOutline(nBar, 0, 0, 0, 1)
+	local nAmmo = nBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	nAmmo:SetPoint("LEFT", nBar, "LEFT", 24, 0)
+	nAmmo:SetText("|cffd6f5dd84%|r")
+	local nTimer = nBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	nTimer:SetPoint("RIGHT", nBar, "RIGHT", -5, 0)
+	nTimer:SetText("1.1")
+
+	local cleanBtn = CreateFrame("Button", nil, cleanCard, "UIPanelButtonTemplate")
+	cleanBtn:SetSize(182, 24)
+	cleanBtn:SetPoint("BOTTOM", cleanCard, "BOTTOM", 0, 12)
+	cleanBtn:SetText("Switch to Clean + Pill")
+	cleanBtn:SetScript("OnClick", function()
+		ns.ApplyCleanPreset()
+		if ns.db then
+			ns.db.whatsNewSeen = ns.WHATS_NEW_VERSION
+		end
+		if options.frame and options.frame.Refresh then
+			options.frame:Refresh()
+		else
+			ns.OnSettingChanged()
+		end
+		frame:Hide()
+		ns.Print("Clean + Range Pill layout enabled. Customize anytime with /hsf.")
+	end)
+
+	local footer = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	footer:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 22, 48)
+	footer:SetWidth(536)
+	footer:SetJustifyH("LEFT")
+	footer:SetText("Tip: You can pick any range style (Pill, Strip, Wing, Gauge, Classic text), detach and drag the range badge, or toggle ammo/timer anytime in /hsf.")
+
+	local openOpts = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	openOpts:SetSize(120, 22)
+	openOpts:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -20, 14)
+	openOpts:SetText("Customize (/hsf)")
+	openOpts:SetScript("OnClick", function()
+		if ns.db then
+			ns.db.whatsNewSeen = ns.WHATS_NEW_VERSION
+		end
+		frame:Hide()
+		ns.OpenOptions()
+	end)
+
+	return frame
+end
+
+function ns.ShowUpdatePopup(force)
+	if not ns.db then
+		return
+	end
+	if not force then
+		if not ns.isHunter then
+			return
+		end
+		if (tonumber(ns.db.whatsNewSeen) or 0) >= ns.WHATS_NEW_VERSION then
+			return
+		end
+	end
+	if type(InCombatLockdown) == "function" then
+		local ok, locked = pcall(InCombatLockdown)
+		if ok and locked == true then
+			options.pendingPopup = true
+			return
+		end
+	end
+	options.pendingPopup = false
+	local frame = BuildUpdatePopup()
+	if frame.cleanPreviewIcon then
+		frame.cleanPreviewIcon:SetTexture(PreviewIconTexture())
+		frame.cleanPreviewIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	end
+	frame:Show()
+	if type(frame.Raise) == "function" then
+		frame:Raise()
+	end
+end
+
+function ns.TryPendingUpdatePopup()
+	if options.pendingPopup then
+		ns.ShowUpdatePopup(false)
+	end
+end
+
+function ns.ScheduleUpdatePopup()
+	if options.welcomeScheduled or not ns.db or not ns.isHunter then
+		return
+	end
+	if (tonumber(ns.db.whatsNewSeen) or 0) >= ns.WHATS_NEW_VERSION then
+		return
+	end
+	options.welcomeScheduled = true
+	if C_Timer and type(C_Timer.After) == "function" then
+		C_Timer.After(1.5, function()
+			ns.ShowUpdatePopup(false)
+		end)
+	else
+		ns.ShowUpdatePopup(false)
 	end
 end
 

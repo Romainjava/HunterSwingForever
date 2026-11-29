@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.1.0 - 2026-11-29
+
+### New
+- Reactive 20 Hz Forever range check with instant band switching: **MELEE** (`Wing Clip` reach), **DEAD ZONE**, **8–35 yd** distance steps, **MAX RANGE** (follows *Hawk Eye* and *Sniper Shot*), **SNIPER** (`1310785`) with **3 gold charge pips**, **HUNTER'S MARK** (`1130`), and **OUT OF RANGE**.
+- 5 customizable range indicator styles in `/hsf` (**Pill badge**, **Full strip**, **Side wing**, **Mini gauge**, **Classic text**) and 7 placements including **Detached (drag)** so you can move the range badge freely.
+- New **Clean (Épuré)** single-bar layout with embedded weapon / Auto Shot / Aimed Shot icon, inside ammo and countdown text, and zero bottom clutter (ammo and timer remain individually toggleable).
+- One-time update style chooser popup (`/hsf welcome` or **Style chooser** in `/hsf`): existing players keep their Classic HUD untouched and can preview and switch to **Clean + Range Pill** in one click.
+- Optional **Stop melee in DZ** toggle (`autoRangedCombat` set to `0` in Melee / Dead Zone and restored to `1` outside and on logout).
+
+### Tweak
+- Added a `0.3 s` target-switch settle guard for far range bands to prevent brief `OUT OF RANGE` flashes when swapping targets.
+- Added combat-block protection (`ADDON_ACTION_BLOCKED` / `ADDON_ACTION_FORBIDDEN`) around item and interact range probes, with per-frame memoization for minimal CPU overhead.
+- Range indicator now shows cleanly when idle even before firing your first Auto Shot after login.
+
+### Français
+
+#### Nouveautés
+- Vérification de portée Forever ultra-réactive (**20 Hz**) avec bascule instantanée : **MELEE** (portée réelle *Coupure d'ailes*), **DEAD ZONE**, paliers **8–35 yd**, **MAX RANGE** (suit *Œil de faucon* et *Tir de précision*), **SNIPER** (`1310785`) avec **3 pips dorés**, **HUNTER'S MARK** (`1130`) et **OUT OF RANGE**.
+- 5 styles d'indicateur de portée personnalisables dans `/hsf` (**Pill badge**, **Full strip**, **Side wing**, **Mini gauge**, **Classic text**) et 7 positions dont **Detached (drag)** pour déplacer le badge librement.
+- Nouveau layout **Clean (Épuré)** sur une seule barre avec icône d'arme / Auto Shot / Visée encastrée à gauche, munitions et chrono intégrés dans la barre, et sans éléments superflus dessous.
+- Fenêtre unique de choix de style à la mise à jour (`/hsf welcome` ou bouton **Style chooser** dans `/hsf`) : l'ancien HUD Classique est conservé par défaut et le passage au mode **Clean + Range Pill** se fait en 1 clic.
+- Option **Stop melee in DZ** (`autoRangedCombat` basculé à `0` en Mêlée / Dead Zone et restauré à `1` en dehors et à la déconnexion).
+
+#### Améliorations
+- Ajout d'une grâce de `0,3 s` au changement de cible sur les bandes lointaines pour éviter tout flash `OUT OF RANGE`.
+- Protection contre les blocages en combat (`ADDON_ACTION_BLOCKED` / `ADDON_ACTION_FORBIDDEN`) sur les checks d'objets/interaction et mémoïsation par frame.
+- L'indicateur de portée s'affiche désormais dès le ciblage même avant le premier Auto Shot après connexion.
+
 ## 1.0.2 - 2026-11-29
 
 ### New

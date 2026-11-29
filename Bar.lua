@@ -74,25 +74,78 @@ local function SetTextColour(fontString, r, g, b, a)
 	end
 end
 
-local function ApplyFont(fontString, size)
+local DEMO_BANDS = { "Y20", "DEAD", "MELEE", "MAX", "SNIPER", "OOR" }
+local SNIPER_GOLD = { 1.00, 0.82, 0.25 }
+
+local function ApplyFont(fontString, size, forceOutline)
 	local db = ns.db
 	local path = ns.FontPath(db.font)
-	local ok = pcall(fontString.SetFont, fontString, path, size, db.outline or "")
+	local outline = db.outline or ""
+	if forceOutline and outline == "" then
+		outline = "OUTLINE"
+	end
+	local ok = pcall(fontString.SetFont, fontString, path, size, outline)
 	if not ok then
-		pcall(fontString.SetFont, fontString, ns.FALLBACK_FONT, size, db.outline or "")
+		pcall(fontString.SetFont, fontString, ns.FALLBACK_FONT, size, outline)
 	end
 	if type(fontString.SetWordWrap) == "function" then
 		fontString:SetWordWrap(false)
 	end
 end
 
-local function UpdateFade(part, show, dt)
+local function LookupSpellIcon(spellID)
+	if C_Spell and type(C_Spell.GetSpellTexture) == "function" then
+		local ok, tex = pcall(C_Spell.GetSpellTexture, spellID)
+		if ok and tex and not ns.IsSecret(tex) then
+			return tex
+		end
+	end
+	if type(_G.GetSpellTexture) == "function" then
+		local ok, tex = pcall(_G.GetSpellTexture, spellID)
+		if ok and tex and not ns.IsSecret(tex) then
+			return tex
+		end
+	end
+	return nil
+end
+
+local function ResolveBarIconTexture(mode)
+	if mode == "aimed" then
+		return LookupSpellIcon(19434) or "Interface\\Icons\\INV_Spear_07"
+	end
+	if type(GetInventoryItemTexture) == "function" then
+		local ok, tex = pcall(GetInventoryItemTexture, "player", 18)
+		if ok and tex and not ns.IsSecret(tex) then
+			return tex
+		end
+	end
+	return LookupSpellIcon(75) or "Interface\\Icons\\INV_Weapon_Bow_07"
+end
+
+function ns.RefreshBarIcon()
+	if not bar.iconTex or not ns.db then
+		return
+	end
+	local mode = ns.db.barIcon or "autoshot"
+	if mode == "off" then
+		return
+	end
+	local tex = ResolveBarIconTexture(mode)
+	if tex and bar.iconTexPath ~= tex then
+		bar.iconTexPath = tex
+		bar.iconTex:SetTexture(tex)
+		bar.iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	end
+end
+
+local function UpdateFade(part, show, dt, maxAlpha)
 	local frame = part.frame
 	if not frame then
 		return 0
 	end
+	local cap = maxAlpha or 1
 	local target = show and 1 or 0
-	if part.arrived and part.target == target then
+	if part.arrived and part.target == target and part.cap == cap then
 		return part.alpha
 	end
 	local rate = math.min(1, (dt or 0) * 14)
@@ -104,10 +157,11 @@ local function UpdateFade(part, show, dt)
 	end
 	part.alpha = alpha
 	part.target = target
+	part.cap = cap
 	part.arrived = (alpha == 1 and target == 1) or (alpha == 0 and target == 0)
 	if alpha > 0 then
 		frame:Show()
-		frame:SetAlpha(alpha)
+		frame:SetAlpha(alpha * cap)
 	else
 		frame:SetAlpha(0)
 		frame:Hide()
@@ -119,7 +173,6 @@ function ns.BuildBar()
 	if bar.frame then
 		return
 	end
-	local db = ns.db
 
 	local root = CreateFrame("Frame", "HunterSwingForeverBar", UIParent)
 	bar.frame = root
@@ -149,23 +202,62 @@ function ns.BuildBar()
 	timerPart:Hide()
 	bar.parts.timer.frame = timerPart
 
-	local rangePart = CreateFrame("Frame", nil, root)
-	rangePart:SetSize(1, 10)
+	local rangePart = CreateFrame("Frame", "HunterSwingForeverRange", UIParent)
+	rangePart:SetFrameStrata("MEDIUM")
+	rangePart:SetSize(112, 20)
+	rangePart:SetClampedToScreen(true)
+	rangePart:SetMovable(true)
+	rangePart:EnableMouse(false)
+	rangePart:RegisterForDrag("LeftButton")
+	rangePart:SetScript("OnDragStart", function(self)
+		if bar.locked or not (ns.db and ns.db.rangePosition == "free") then
+			return
+		end
+		self:StartMoving()
+	end)
+	rangePart:SetScript("OnDragStop", function(self)
+		self:StopMovingOrSizing()
+		if ns.db and ns.db.rangePosition == "free" then
+			ns.SaveRangePosition()
+		end
+	end)
 	rangePart:SetAlpha(0)
 	rangePart:Hide()
 	bar.parts.range.frame = rangePart
 
-	local statusBar = CreateFrame("StatusBar", nil, timerPart)
+	local barShell = CreateFrame("Frame", nil, timerPart)
+	bar.barShell = barShell
+
+	local iconFrame = CreateFrame("Frame", nil, barShell)
+	bar.iconFrame = iconFrame
+	local iconBg = Solid(iconFrame, "BACKGROUND")
+	iconBg:SetAllPoints(iconFrame)
+	Tint(iconBg, 0.08, 0.09, 0.10, 0.95)
+	bar.iconBg = iconBg
+
+	local iconTex = iconFrame:CreateTexture(nil, "ARTWORK")
+	iconTex:SetAllPoints(iconFrame)
+	iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	bar.iconTex = iconTex
+
+	local iconDivider = Solid(iconFrame, "OVERLAY")
+	Tint(iconDivider, 0, 0, 0, 1)
+	iconDivider:SetPoint("TOPRIGHT", iconFrame, "TOPRIGHT", 0, 0)
+	iconDivider:SetPoint("BOTTOMRIGHT", iconFrame, "BOTTOMRIGHT", 0, 0)
+	iconDivider:SetWidth(1)
+	bar.iconDivider = iconDivider
+
+	local statusBar = CreateFrame("StatusBar", nil, barShell)
 	statusBar:SetMinMaxValues(0, 1)
 	statusBar:SetValue(0)
 	bar.statusBar = statusBar
 
-	local track = Solid(timerPart, "BACKGROUND")
+	local track = Solid(barShell, "BACKGROUND")
 	track:SetPoint("TOPLEFT", statusBar, "TOPLEFT", 0, 0)
 	track:SetPoint("BOTTOMRIGHT", statusBar, "BOTTOMRIGHT", 0, 0)
 	bar.track = track
 
-	local zone = Solid(timerPart, "BACKGROUND", 1)
+	local zone = Solid(barShell, "BACKGROUND", 1)
 	bar.zone = zone
 
 	local divider = Solid(statusBar, "OVERLAY")
@@ -173,7 +265,7 @@ function ns.BuildBar()
 	bar.divider = divider
 
 	local sheen = Solid(statusBar, "OVERLAY")
-	sheen:SetAlpha(0.08)
+	sheen:SetAlpha(0.10)
 	bar.sheen = sheen
 
 	local spark = statusBar:CreateTexture(nil, "OVERLAY", nil, 2)
@@ -192,9 +284,16 @@ function ns.BuildBar()
 	flash:SetAlpha(0)
 	bar.flash = flash
 
+	local textLayer = CreateFrame("Frame", nil, statusBar)
+	textLayer:SetAllPoints(statusBar)
+	if type(statusBar.GetFrameLevel) == "function" and type(textLayer.SetFrameLevel) == "function" then
+		textLayer:SetFrameLevel(statusBar:GetFrameLevel() + 4)
+	end
+	bar.textLayer = textLayer
+
 	local borders = {}
 	local function Border()
-		local texture = Solid(statusBar, "BORDER")
+		local texture = Solid(barShell, "OVERLAY", 5)
 		borders[#borders + 1] = texture
 		return texture
 	end
@@ -202,17 +301,17 @@ function ns.BuildBar()
 	borders.bottom = Border()
 	borders.left = Border()
 	borders.right = Border()
-	borders.top:SetPoint("BOTTOMLEFT", statusBar, "TOPLEFT", -1, 0)
-	borders.top:SetPoint("BOTTOMRIGHT", statusBar, "TOPRIGHT", 1, 0)
+	borders.top:SetPoint("BOTTOMLEFT", barShell, "TOPLEFT", -1, 0)
+	borders.top:SetPoint("BOTTOMRIGHT", barShell, "TOPRIGHT", 1, 0)
 	borders.top:SetHeight(1)
-	borders.bottom:SetPoint("TOPLEFT", statusBar, "BOTTOMLEFT", -1, 0)
-	borders.bottom:SetPoint("TOPRIGHT", statusBar, "BOTTOMRIGHT", 1, 0)
+	borders.bottom:SetPoint("TOPLEFT", barShell, "BOTTOMLEFT", -1, 0)
+	borders.bottom:SetPoint("TOPRIGHT", barShell, "BOTTOMRIGHT", 1, 0)
 	borders.bottom:SetHeight(1)
-	borders.left:SetPoint("TOPRIGHT", statusBar, "TOPLEFT", 0, 0)
-	borders.left:SetPoint("BOTTOMRIGHT", statusBar, "BOTTOMLEFT", 0, 0)
+	borders.left:SetPoint("TOPRIGHT", barShell, "TOPLEFT", 0, 0)
+	borders.left:SetPoint("BOTTOMRIGHT", barShell, "BOTTOMLEFT", 0, 0)
 	borders.left:SetWidth(1)
-	borders.right:SetPoint("TOPLEFT", statusBar, "TOPRIGHT", 0, 0)
-	borders.right:SetPoint("BOTTOMLEFT", statusBar, "BOTTOMRIGHT", 0, 0)
+	borders.right:SetPoint("TOPLEFT", barShell, "TOPRIGHT", 0, 0)
+	borders.right:SetPoint("BOTTOMLEFT", barShell, "BOTTOMRIGHT", 0, 0)
 	borders.right:SetWidth(1)
 	bar.borders = borders
 
@@ -249,11 +348,71 @@ function ns.BuildBar()
 	ammoText:SetJustifyH("LEFT")
 	bar.ammoText = ammoText
 
-	local rangeText = rangePart:CreateFontString(nil, "OVERLAY")
-	rangeText:SetJustifyH("RIGHT")
+	local rangeBg = Solid(rangePart, "BACKGROUND")
+	rangeBg:SetAllPoints(rangePart)
+	bar.rangeBg = rangeBg
+
+	local rangeGaugeDz = Solid(rangePart, "BACKGROUND", 1)
+	Tint(rangeGaugeDz, 0.85, 0.24, 0.16, 0.28)
+	rangeGaugeDz:Hide()
+	bar.rangeGaugeDz = rangeGaugeDz
+
+	local rangeGaugeFill = Solid(rangePart, "ARTWORK")
+	rangeGaugeFill:SetPoint("TOPLEFT", rangePart, "TOPLEFT", 0, 0)
+	rangeGaugeFill:SetPoint("BOTTOMLEFT", rangePart, "BOTTOMLEFT", 0, 0)
+	rangeGaugeFill:SetWidth(1)
+	rangeGaugeFill:Hide()
+	bar.rangeGaugeFill = rangeGaugeFill
+
+	local rangeSheen = Solid(rangePart, "ARTWORK", 2)
+	rangeSheen:SetPoint("TOPLEFT", rangePart, "TOPLEFT", 0, 0)
+	rangeSheen:SetPoint("TOPRIGHT", rangePart, "TOPRIGHT", 0, 0)
+	rangeSheen:SetHeight(1)
+	Tint(rangeSheen, 1, 1, 1, 0.20)
+	bar.rangeSheen = rangeSheen
+
+	local rangeBorders = {}
+	local function RangeBorder()
+		local texture = Solid(rangePart, "OVERLAY", 5)
+		Tint(texture, 0, 0, 0, 1)
+		rangeBorders[#rangeBorders + 1] = texture
+		return texture
+	end
+	rangeBorders.top = RangeBorder()
+	rangeBorders.bottom = RangeBorder()
+	rangeBorders.left = RangeBorder()
+	rangeBorders.right = RangeBorder()
+	rangeBorders.top:SetPoint("BOTTOMLEFT", rangePart, "TOPLEFT", -1, 0)
+	rangeBorders.top:SetPoint("BOTTOMRIGHT", rangePart, "TOPRIGHT", 1, 0)
+	rangeBorders.top:SetHeight(1)
+	rangeBorders.bottom:SetPoint("TOPLEFT", rangePart, "BOTTOMLEFT", -1, 0)
+	rangeBorders.bottom:SetPoint("TOPRIGHT", rangePart, "BOTTOMRIGHT", 1, 0)
+	rangeBorders.bottom:SetHeight(1)
+	rangeBorders.left:SetPoint("TOPRIGHT", rangePart, "TOPLEFT", 0, 0)
+	rangeBorders.left:SetPoint("BOTTOMRIGHT", rangePart, "BOTTOMLEFT", 0, 0)
+	rangeBorders.left:SetWidth(1)
+	rangeBorders.right:SetPoint("TOPLEFT", rangePart, "TOPRIGHT", 0, 0)
+	rangeBorders.right:SetPoint("BOTTOMLEFT", rangePart, "BOTTOMRIGHT", 0, 0)
+	rangeBorders.right:SetWidth(1)
+	bar.rangeBorders = rangeBorders
+
+	local rangeTextLayer = CreateFrame("Frame", nil, rangePart)
+	rangeTextLayer:SetAllPoints(rangePart)
+	if type(rangePart.GetFrameLevel) == "function" and type(rangeTextLayer.SetFrameLevel) == "function" then
+		rangeTextLayer:SetFrameLevel(rangePart:GetFrameLevel() + 3)
+	end
+	bar.rangeTextLayer = rangeTextLayer
+
+	local rangeText = rangeTextLayer:CreateFontString(nil, "OVERLAY")
+	rangeText:SetJustifyH("CENTER")
 	bar.rangeText = rangeText
 
-	local rangeDot = rangePart:CreateTexture(nil, "OVERLAY")
+	local rangeSubText = rangeTextLayer:CreateFontString(nil, "OVERLAY")
+	rangeSubText:SetJustifyH("RIGHT")
+	rangeSubText:Hide()
+	bar.rangeSubText = rangeSubText
+
+	local rangeDot = rangeTextLayer:CreateTexture(nil, "OVERLAY")
 	if type(rangeDot.SetColorTexture) == "function" then
 		rangeDot:SetColorTexture(1, 1, 1, 1)
 	else
@@ -261,7 +420,25 @@ function ns.BuildBar()
 	end
 	bar.rangeDot = rangeDot
 
+	local sniperFrame = CreateFrame("Frame", nil, rangePart)
+	if type(rangePart.GetFrameLevel) == "function" and type(sniperFrame.SetFrameLevel) == "function" then
+		sniperFrame:SetFrameLevel(rangePart:GetFrameLevel() + 3)
+	end
+	sniperFrame:Hide()
+	bar.sniperFrame = sniperFrame
+	local sniperCells = {}
+	for i = 1, 3 do
+		local back = Solid(sniperFrame, "BACKGROUND")
+		Tint(back, 0, 0, 0, 0.95)
+		local fill = Solid(sniperFrame, "ARTWORK")
+		fill:SetPoint("TOPLEFT", back, "TOPLEFT", 1, -1)
+		fill:SetPoint("BOTTOMRIGHT", back, "BOTTOMRIGHT", -1, 1)
+		sniperCells[i] = { back = back, fill = fill }
+	end
+	bar.sniperCells = sniperCells
+
 	ns.ApplyPosition()
+	ns.RefreshBarIcon()
 	bar:SetLocked(true)
 	bar:Layout()
 end
@@ -297,17 +474,40 @@ function ns.SavePosition()
 	}
 end
 
+function ns.SaveRangePosition()
+	local frame = bar.parts.range.frame
+	if not frame then
+		return
+	end
+	local point, _, relativePoint, x, y = frame:GetPoint(1)
+	if not point then
+		return
+	end
+	ns.db.rangePoint = {
+		point = point,
+		relativePoint = relativePoint or point,
+		x = x or 0,
+		y = y or 0,
+	}
+end
+
 function bar:SetLocked(locked)
 	self.locked = locked and true or false
 	if self.frame then
 		self.frame:EnableMouse(not self.locked)
 		self.frame:SetMovable(true)
 	end
+	local rangeFrame = self.parts.range.frame
+	if rangeFrame then
+		local free = ns.db and ns.db.rangePosition == "free"
+		rangeFrame:EnableMouse(not self.locked and free)
+		rangeFrame:SetMovable(true)
+	end
 end
 
 function bar:ClearCache()
 	self.fillKey = nil
-	local list = { self.statusText, self.countdownText, self.infoText, self.ammoText, self.rangeText }
+	local list = { self.statusText, self.countdownText, self.infoText, self.ammoText, self.rangeText, self.rangeSubText }
 	for _, fontString in pairs(list) do
 		if fontString then
 			fontString.hsfText = nil
@@ -318,8 +518,45 @@ function bar:ClearCache()
 	self.shownStatus = nil
 	self.shownCountdown = nil
 	self.rangeAnchorKey = nil
+	self.rangeWidth = nil
+	self.sniperLit = nil
 	self.infoWidth = nil
 	self.zoneKey = nil
+end
+
+local function LayoutSniperPips(self, style, boxH)
+	local sf = self.sniperFrame
+	local cells = self.sniperCells
+	if not sf or not cells then
+		return
+	end
+	local rangePart = self.parts.range.frame
+	local stacked = style ~= "strip" and boxH >= 18
+	local each = stacked and math.max(4, math.floor((boxH - 4) / 3)) or 6
+	local gap = 2
+	local run = each * 3 + gap * 2
+	sf:ClearAllPoints()
+	if style == "strip" then
+		sf:SetPoint("RIGHT", rangePart, "RIGHT", -5, 0)
+		sf:SetSize(run, each)
+	elseif stacked then
+		sf:SetPoint("LEFT", rangePart, "RIGHT", 3, 0)
+		sf:SetSize(each, run)
+	else
+		sf:SetPoint("LEFT", rangePart, "RIGHT", 3, 0)
+		sf:SetSize(run, each)
+	end
+	for i = 1, 3 do
+		local c = cells[i]
+		local off = (i - 1) * (each + gap)
+		c.back:ClearAllPoints()
+		if stacked then
+			c.back:SetPoint("TOPLEFT", sf, "TOPLEFT", 0, -off)
+		else
+			c.back:SetPoint("TOPLEFT", sf, "TOPLEFT", off, 0)
+		end
+		c.back:SetSize(each, each)
+	end
 end
 
 function bar:Layout()
@@ -332,9 +569,19 @@ function bar:Layout()
 	local thickness = db.barHeight
 	local fs = db.fontSize
 	local sfs = db.smallFontSize
+	local layout = db.layout or "standard"
+	local isClean = layout == "clean"
+	local vertical = layout == "vertical"
+	local rangeStyle = db.rangeStyle or "text"
+	local rangePos = db.rangePosition or "belowRight"
+	local iconOn = (not vertical) and (db.barIcon ~= nil and db.barIcon ~= "off")
+	local iconW = iconOn and thickness or 0
 
+	local showStand = db.showStandBar and not isClean
+	local showStatus = db.showStatus and not isClean
+	local infoShown = (db.showSpeed or db.showShots) and not isClean
 	local standH = math.max(3, math.floor(thickness * 0.4 + 0.5))
-	local standExtra = db.showStandBar and (standH + 3) or 0
+	local standExtra = showStand and (standH + 3) or 0
 	local statusW = math.ceil(fs * 6)
 	local countW = math.ceil(fs * 2.2)
 	local ammoTextW = math.ceil(sfs * 3)
@@ -343,10 +590,11 @@ function bar:Layout()
 	local ammoOn = db.ammoDisplay ~= "off"
 	local countSlot = db.showCountdown and (countW + 8) or 0
 	local ammoSlot = ammoOn and (ammoW + 8) or 0
-	local rangeBelow = db.rangeEnabled and (db.rangePosition == "belowRight" or db.rangePosition == "belowLeft")
-	local layout = db.layout
-	local vertical = layout == "vertical"
+	local rangeBelow = db.rangeEnabled and rangeStyle == "text" and (rangePos == "belowRight" or rangePos == "belowLeft")
 
+	self.isClean = isClean
+	self.rangeStyle = rangeStyle
+	self.rangePos = rangePos
 	self.standH = standH
 	self.standExtra = standExtra
 	self.dotSize = dotSize
@@ -359,9 +607,10 @@ function bar:Layout()
 	self.rangeBelow = rangeBelow
 	self.fillKey = nil
 
+	local barShell = self.barShell
+	local iconFrame = self.iconFrame
 	local statusBar = self.statusBar
 	local standBar = self.standBar
-	local infoShown = db.showSpeed or db.showShots
 	local bottomH = (infoShown or rangeBelow) and (sfs + GAP) or 0
 
 	local barX, barY, barLength, barThick
@@ -373,13 +622,18 @@ function bar:Layout()
 		barLength, barThick = width, thickness
 		frameWidth = thickness + 6 + standExtra + textW
 		frameHeight = width
+	elseif isClean then
+		barX, barY = 0, 0
+		barLength, barThick = math.max(20, width - iconW), thickness
+		frameWidth = width
+		frameHeight = thickness
 	else
-		barLength, barThick = width, thickness
+		barLength, barThick = math.max(20, width - iconW), thickness
 		frameWidth = width
 		local topH
 		local left, right, rowH
 		if layout == "row" then
-			left = db.showStatus and (statusW + 6) or 0
+			left = showStatus and (statusW + 6) or 0
 			right = (db.showCountdown and (countW + 6) or 0) + (ammoOn and (ammoW + 6) or 0)
 			rowH = math.max(thickness, fs + 2)
 			frameWidth = left + width + right
@@ -387,7 +641,7 @@ function bar:Layout()
 			barY = -math.floor((rowH - thickness) / 2)
 			frameHeight = rowH + standExtra + bottomH
 		else
-			topH = ((db.showStatus or db.showCountdown or ammoOn) and (math.max(fs, sfs) + GAP)) or 0
+			topH = ((showStatus or db.showCountdown or ammoOn) and (math.max(fs, sfs) + GAP)) or 0
 			barX = 0
 			barY = -topH
 			frameHeight = topH + thickness + standExtra + bottomH
@@ -400,13 +654,32 @@ function bar:Layout()
 	root:SetSize(frameWidth, frameHeight)
 	root:SetAlpha((db.opacity or 100) / 100)
 
-	statusBar:ClearAllPoints()
-	statusBar:SetPoint("TOPLEFT", root, "TOPLEFT", barX, barY)
+	barShell:ClearAllPoints()
+	barShell:SetPoint("TOPLEFT", root, "TOPLEFT", barX, barY)
 	if vertical then
+		barShell:SetSize(thickness, width)
+	else
+		barShell:SetSize(width, thickness)
+	end
+
+	iconFrame:ClearAllPoints()
+	if iconOn then
+		iconFrame:SetPoint("TOPLEFT", barShell, "TOPLEFT", 0, 0)
+		iconFrame:SetSize(iconW, thickness)
+		iconFrame:Show()
+		ns.RefreshBarIcon()
+	else
+		iconFrame:Hide()
+	end
+
+	statusBar:ClearAllPoints()
+	if vertical then
+		statusBar:SetPoint("TOPLEFT", barShell, "TOPLEFT", 0, 0)
 		statusBar:SetSize(thickness, width)
 		statusBar:SetOrientation("VERTICAL")
 	else
-		statusBar:SetSize(width, thickness)
+		statusBar:SetPoint("TOPLEFT", barShell, "TOPLEFT", iconW, 0)
+		statusBar:SetSize(barLength, thickness)
 		statusBar:SetOrientation("HORIZONTAL")
 	end
 	if type(statusBar.SetStatusBarTexture) == "function" then
@@ -445,7 +718,7 @@ function bar:Layout()
 		self.sheen:SetPoint("TOPLEFT", statusBar, "TOPLEFT", 0, 0)
 		self.sheen:SetPoint("TOPRIGHT", statusBar, "TOPRIGHT", 0, 0)
 		self.sheen:SetHeight(1)
-		self.spark:SetSize(math.max(6, thickness * 1.2), thickness * 2.4)
+		self.spark:SetSize(math.max(6, thickness * 0.9), thickness * 1.9)
 		if type(self.spark.SetRotation) == "function" then
 			self.spark:SetRotation(0)
 		end
@@ -466,16 +739,16 @@ function bar:Layout()
 	self.standOutline:SetPoint("BOTTOMRIGHT", standBar, "BOTTOMRIGHT", 1, -1)
 	Tint(self.standOutline, 0, 0, 0, 1)
 	if vertical then
-		standBar:SetPoint("TOPLEFT", statusBar, "TOPRIGHT", 3, 0)
+		standBar:SetPoint("TOPLEFT", barShell, "TOPRIGHT", 3, 0)
 		standBar:SetSize(standH, width)
 		standBar:SetOrientation("VERTICAL")
 	else
-		standBar:SetPoint("TOPLEFT", statusBar, "BOTTOMLEFT", 0, -3)
+		standBar:SetPoint("TOPLEFT", barShell, "BOTTOMLEFT", 0, -3)
 		standBar:SetSize(width, standH)
 		standBar:SetOrientation("HORIZONTAL")
 	end
-	standBar:SetShown(db.showStandBar and true or false)
-	self.standOutline:SetShown(db.showStandBar and true or false)
+	standBar:SetShown(showStand)
+	self.standOutline:SetShown(showStand)
 
 	for _, texture in pairs(self.borders) do
 		texture:SetShown(db.showBorder and true or false)
@@ -487,25 +760,53 @@ function bar:Layout()
 
 	self.spark:SetShown(db.showSpark and true or false)
 
+	local cleanTimerSize = math.max(9, math.min(fs, thickness - 4))
+	local cleanAmmoSize = math.max(8, math.min(sfs, thickness - 5))
 	ApplyFont(self.statusText, fs)
-	ApplyFont(self.countdownText, fs)
+	ApplyFont(self.countdownText, isClean and cleanTimerSize or fs, isClean)
 	ApplyFont(self.infoText, sfs)
-	ApplyFont(self.ammoText, sfs)
-	ApplyFont(self.rangeText, sfs)
+	ApplyFont(self.ammoText, isClean and cleanAmmoSize or sfs, isClean)
+	ApplyFont(self.rangeText, rangeStyle == "wing" and math.max(8, sfs) or math.max(9, sfs + 1), rangeStyle ~= "text")
+	ApplyFont(self.rangeSubText, math.max(8, sfs), true)
 	SetTextColour(self.infoText, MUTED[1], MUTED[2], MUTED[3], MUTED[4])
 
+	local timerPart = self.parts.timer.frame
+	local textLayer = self.textLayer
 	local status, countdown, info, ammoIcon, ammoText = self.statusText, self.countdownText, self.infoText, self.ammoIcon, self.ammoText
+	local textParent = isClean and textLayer or timerPart
+	if type(countdown.SetParent) == "function" then
+		countdown:SetParent(textParent)
+		ammoText:SetParent(textParent)
+		ammoIcon:SetParent(textParent)
+	end
 	status:ClearAllPoints()
 	countdown:ClearAllPoints()
 	info:ClearAllPoints()
 	ammoIcon:ClearAllPoints()
-	ammoIcon:SetSize(sfs, sfs)
 	ammoText:ClearAllPoints()
 
-	if vertical then
+	if isClean then
+		status:Hide()
+		info:Hide()
+		local iconSize = math.max(8, math.min(cleanAmmoSize, thickness - 6))
+		ammoIcon:SetSize(iconSize, iconSize)
+		ammoIcon:SetPoint("LEFT", statusBar, "LEFT", 5, 0)
+		ammoText:SetPoint("LEFT", ammoIcon, "RIGHT", 3, 0)
+		ammoText:SetWidth(ammoTextW + 14)
+		ammoText:SetJustifyH("LEFT")
+		countdown:SetPoint("RIGHT", statusBar, "RIGHT", -5, 0)
+		countdown:SetWidth(countW + 10)
+		countdown:SetJustifyH("RIGHT")
+		if not db.showCountdown then
+			countdown:Hide()
+			countdown.hsfShown = false
+		end
+		self.rangeRowY = nil
+	elseif vertical then
+		ammoIcon:SetSize(sfs, sfs)
 		local x = thickness + 6 + standExtra
 		local rowY = 0
-		if db.showStatus then
+		if showStatus then
 			status:SetPoint("TOPLEFT", root, "TOPLEFT", x, rowY)
 			status:SetWidth(textW)
 			status:SetJustifyH("LEFT")
@@ -529,72 +830,151 @@ function bar:Layout()
 		info:SetJustifyH("LEFT")
 		self.rangeRowY = rowY + 3
 	elseif layout == "row" then
-		local left = db.showStatus and (statusW + 6) or 0
-		status:SetPoint("RIGHT", statusBar, "LEFT", -6, 0)
+		ammoIcon:SetSize(sfs, sfs)
+		status:SetPoint("RIGHT", barShell, "LEFT", -6, 0)
 		status:SetWidth(statusW)
 		status:SetJustifyH("RIGHT")
-		countdown:SetPoint("LEFT", statusBar, "RIGHT", 6, 0)
+		countdown:SetPoint("LEFT", barShell, "RIGHT", 6, 0)
 		countdown:SetWidth(countW)
 		countdown:SetJustifyH("LEFT")
 		local ammoOffset = 6 + (db.showCountdown and (countW + 6) or 0)
-		ammoIcon:SetPoint("LEFT", statusBar, "RIGHT", ammoOffset, 0)
+		ammoIcon:SetPoint("LEFT", barShell, "RIGHT", ammoOffset, 0)
 		ammoText:SetPoint("LEFT", ammoIcon, "RIGHT", 3, 0)
 		ammoText:SetWidth(ammoTextW)
 		ammoText:SetJustifyH("LEFT")
-		info:SetPoint("TOPLEFT", statusBar, "BOTTOMLEFT", 0, -(GAP + standExtra))
+		info:SetPoint("TOPLEFT", barShell, "BOTTOMLEFT", 0, -(GAP + standExtra))
 		info:SetWidth(width)
 		info:SetJustifyH("LEFT")
-		if db.rangePosition == "belowLeft" then
+		if rangePos == "belowLeft" then
 			info:ClearAllPoints()
-			info:SetPoint("TOPRIGHT", statusBar, "BOTTOMRIGHT", 0, -(GAP + standExtra))
+			info:SetPoint("TOPRIGHT", barShell, "BOTTOMRIGHT", 0, -(GAP + standExtra))
 			info:SetJustifyH("RIGHT")
 		end
 		self.rangeRowY = nil
 	else
-		status:SetPoint("BOTTOMLEFT", statusBar, "TOPLEFT", 0, GAP)
+		ammoIcon:SetSize(sfs, sfs)
+		status:SetPoint("BOTTOMLEFT", barShell, "TOPLEFT", 0, GAP)
 		status:SetWidth(math.max(1, width - countSlot - ammoSlot))
 		status:SetJustifyH("LEFT")
-		countdown:SetPoint("BOTTOMRIGHT", statusBar, "TOPRIGHT", 0, GAP)
+		countdown:SetPoint("BOTTOMRIGHT", barShell, "TOPRIGHT", 0, GAP)
 		countdown:SetWidth(countW)
 		countdown:SetJustifyH("RIGHT")
-		ammoIcon:SetPoint("BOTTOMLEFT", statusBar, "TOPRIGHT", -(countSlot + ammoW), GAP)
+		ammoIcon:SetPoint("BOTTOMLEFT", barShell, "TOPRIGHT", -(countSlot + ammoW), GAP)
 		ammoText:SetPoint("LEFT", ammoIcon, "RIGHT", 3, 0)
 		ammoText:SetWidth(ammoTextW)
 		ammoText:SetJustifyH("LEFT")
-		info:SetPoint("TOPLEFT", statusBar, "BOTTOMLEFT", 0, -(GAP + standExtra))
+		info:SetPoint("TOPLEFT", barShell, "BOTTOMLEFT", 0, -(GAP + standExtra))
 		info:SetWidth(width)
 		info:SetJustifyH("LEFT")
-		if db.rangePosition == "belowLeft" then
+		if rangePos == "belowLeft" then
 			info:ClearAllPoints()
-			info:SetPoint("TOPRIGHT", statusBar, "BOTTOMRIGHT", 0, -(GAP + standExtra))
+			info:SetPoint("TOPRIGHT", barShell, "BOTTOMRIGHT", 0, -(GAP + standExtra))
 			info:SetJustifyH("RIGHT")
 		end
 		self.rangeRowY = nil
 	end
 
 	local rangePart = self.parts.range.frame
-	rangePart:ClearAllPoints()
-	rangePart:SetSize(1, sfs)
-	self.rangeSide = "right"
-	if vertical then
-		rangePart:SetPoint("TOPLEFT", root, "TOPLEFT", thickness + 6 + standExtra, self.rangeRowY)
-		self.rangeSide = "left"
-	elseif db.rangePosition == "belowLeft" then
-		rangePart:SetPoint("TOPLEFT", statusBar, "BOTTOMLEFT", 0, -(GAP + standExtra))
-		self.rangeSide = "left"
-	elseif db.rangePosition == "right" then
-		local push = layout == "row" and (6 + (db.showCountdown and (countW + 6) or 0) + (ammoOn and (ammoW + 6) or 0)) or 6
-		rangePart:SetPoint("LEFT", statusBar, "RIGHT", push, 0)
-	elseif db.rangePosition == "left" then
-		local push = layout == "row" and (6 + (db.showStatus and (statusW + 6) or 0)) or 6
-		rangePart:SetPoint("RIGHT", statusBar, "LEFT", -push, 0)
-	else
-		rangePart:SetPoint("TOPRIGHT", statusBar, "BOTTOMRIGHT", 0, -(GAP + standExtra))
-	end
-
+	local rangeBg = self.rangeBg
+	local rangeSheen = self.rangeSheen
+	local rangeGaugeDz = self.rangeGaugeDz
+	local rangeGaugeFill = self.rangeGaugeFill
+	local rangeText = self.rangeText
+	local rangeSubText = self.rangeSubText
 	local dot = self.rangeDot
 	dot:SetSize(dotSize, dotSize)
 
+	local isBox = rangeStyle ~= "text"
+	rangeBg:SetShown(isBox)
+	rangeSheen:SetShown(isBox and rangeStyle ~= "gauge")
+	rangeGaugeDz:SetShown(rangeStyle == "gauge")
+	rangeGaugeFill:SetShown(rangeStyle == "gauge")
+	dot:SetShown(not isBox)
+	for _, border in pairs(self.rangeBorders) do
+		border:SetShown(isBox)
+	end
+
+	local boxW, boxH
+	if rangeStyle == "pill" then
+		boxW = math.min(width, math.max(108, math.ceil(sfs * 11)))
+		boxH = math.max(19, sfs + 10)
+	elseif rangeStyle == "strip" then
+		boxW = width
+		boxH = math.max(17, sfs + 7)
+	elseif rangeStyle == "wing" then
+		boxW = math.max(60, math.ceil(sfs * 6.4))
+		boxH = math.max(22, thickness + 2)
+	elseif rangeStyle == "gauge" then
+		boxW = math.min(width, 160)
+		boxH = math.max(19, sfs + 9)
+		rangeGaugeDz:ClearAllPoints()
+		rangeGaugeDz:SetPoint("TOPLEFT", rangePart, "TOPLEFT", math.floor(boxW * 0.12), 0)
+		rangeGaugeDz:SetPoint("BOTTOMLEFT", rangePart, "BOTTOMLEFT", math.floor(boxW * 0.12), 0)
+		rangeGaugeDz:SetWidth(math.max(4, math.floor(boxW * 0.08)))
+	else
+		boxW = 1
+		boxH = sfs
+	end
+	self.rangeBoxW = boxW
+	self.rangeBoxH = boxH
+	rangePart:SetSize(boxW, boxH)
+	rangePart:SetAlpha((db.opacity or 100) / 100)
+
+	rangeText:ClearAllPoints()
+	rangeSubText:ClearAllPoints()
+	if rangeStyle == "pill" or rangeStyle == "gauge" then
+		rangeText:SetPoint("CENTER", rangePart, "CENTER", 0, 0)
+		rangeText:SetJustifyH("CENTER")
+		rangeSubText:Hide()
+	elseif rangeStyle == "strip" then
+		rangeText:SetPoint("LEFT", rangePart, "LEFT", 6, 0)
+		rangeText:SetJustifyH("LEFT")
+		rangeSubText:SetPoint("RIGHT", rangePart, "RIGHT", -6, 0)
+		rangeSubText:SetJustifyH("RIGHT")
+		rangeSubText:Show()
+	elseif rangeStyle == "wing" then
+		rangeText:SetPoint("TOP", rangePart, "TOP", 0, -2)
+		rangeText:SetJustifyH("CENTER")
+		rangeSubText:SetPoint("BOTTOM", rangePart, "BOTTOM", 0, 2)
+		rangeSubText:SetJustifyH("CENTER")
+		rangeSubText:Show()
+	else
+		rangeSubText:Hide()
+	end
+
+	LayoutSniperPips(self, rangeStyle, boxH)
+
+	rangePart:ClearAllPoints()
+	self.rangeSide = "right"
+	if rangePos == "free" then
+		local rp = db.rangePoint
+		if type(rp) == "table" and type(rp.point) == "string" and type(rp.relativePoint) == "string" then
+			rangePart:SetPoint(rp.point, UIParent, rp.relativePoint, tonumber(rp.x) or 0, tonumber(rp.y) or 0)
+		else
+			rangePart:SetPoint("BOTTOM", root, "TOP", 0, 7)
+		end
+	elseif vertical and rangeStyle == "text" then
+		rangePart:SetPoint("TOPLEFT", root, "TOPLEFT", thickness + 6 + standExtra, self.rangeRowY)
+		self.rangeSide = "left"
+	elseif rangePos == "above" then
+		rangePart:SetPoint("BOTTOM", root, "TOP", 0, 7)
+	elseif rangePos == "below" then
+		rangePart:SetPoint("TOP", root, "BOTTOM", 0, -6)
+	elseif rangePos == "left" then
+		local push = (layout == "row" and not isClean) and (6 + (showStatus and (statusW + 6) or 0)) or 6
+		rangePart:SetPoint("RIGHT", barShell, "LEFT", -push, 0)
+	elseif rangePos == "right" then
+		local push = (layout == "row" and not isClean) and (6 + (db.showCountdown and (countW + 6) or 0) + (ammoOn and (ammoW + 6) or 0)) or 6
+		rangePart:SetPoint("LEFT", barShell, "RIGHT", push, 0)
+		self.rangeSide = "left"
+	elseif rangePos == "belowLeft" then
+		rangePart:SetPoint("TOPLEFT", barShell, "BOTTOMLEFT", 0, -(GAP + standExtra))
+		self.rangeSide = "left"
+	else
+		rangePart:SetPoint("TOPRIGHT", barShell, "BOTTOMRIGHT", 0, -(GAP + standExtra))
+	end
+
+	self:SetLocked(self.locked)
 	self.reserved = self.reserved or 0
 	self.lastInfoWidth = nil
 	self:ClearCache()
@@ -780,7 +1160,7 @@ function bar:ResolveMode(now, demo)
 	if ns.MeleeActive(now) then
 		return "melee"
 	end
-	if db.showMelee and ns.range.held == "close" and ns.InCombat() and not ns.timing.autoRepeat then
+	if not self.isClean and db.showMelee and ns.range.held == "close" and ns.InCombat() and not ns.timing.autoRepeat then
 		return "tooClose"
 	end
 	return "auto"
@@ -893,7 +1273,7 @@ function bar:ApplyView(view, now, dt)
 	self.drawValue = view.value
 	self.drawR, self.drawG, self.drawB = view.r, view.g, view.b
 
-	if db.showStatus and view.status then
+	if not self.isClean and db.showStatus and view.status then
 		SetText(status, view.status)
 		SetTextColour(status, view.r or 1, view.g or 1, view.b or 1, 1)
 		SetTextAlpha(status, view.statusAlpha or 1)
@@ -936,16 +1316,18 @@ end
 function bar:UpdateStandBar(view, now)
 	local db = ns.db
 	local standBar = self.standBar
-	if not db.showStandBar then
+	if self.isClean or not db.showStandBar then
 		if self.standShown ~= false then
 			self.standShown = false
 			standBar:Hide()
+			self.standOutline:Hide()
 		end
 		return
 	end
 	if self.standShown ~= true then
 		self.standShown = true
 		standBar:Show()
+		self.standOutline:Show()
 	end
 
 	standBar:SetValue(math.max(0, math.min(1, view.standProgress or 0)))
@@ -1066,6 +1448,10 @@ local function InfoText(mode, demo)
 end
 
 function bar:UpdateInfo(mode, demo)
+	if self.isClean then
+		self.infoText:Hide()
+		return
+	end
 	local db = ns.db
 	local text = InfoText(mode, demo)
 	local info = self.infoText
@@ -1138,6 +1524,18 @@ function bar:UpdateAmmoSlot(demo)
 	else
 		self.ammoIcon:Hide()
 	end
+	if self.isClean then
+		local key = icon and "icon" or "plain"
+		if self.cleanAmmoKey ~= key then
+			self.cleanAmmoKey = key
+			self.ammoText:ClearAllPoints()
+			if icon then
+				self.ammoText:SetPoint("LEFT", self.ammoIcon, "RIGHT", 3, 0)
+			else
+				self.ammoText:SetPoint("LEFT", self.statusBar, "LEFT", 5, 0)
+			end
+		end
+	end
 	SetText(self.ammoText, coloured)
 	if coloured then
 		self.ammoText:Show()
@@ -1146,89 +1544,177 @@ function bar:UpdateAmmoSlot(demo)
 	end
 end
 
+local function FormatBandCopy(band, meta, distance, mode, showLabel)
+	local isYardBand = band == "Y10" or band == "Y15" or band == "Y20" or band == "Y25" or band == "Y30" or band == "Y35"
+	local yd = distance or meta.yd
+	if mode == "yards" then
+		return yd or meta.label, nil
+	end
+	if not showLabel then
+		return yd or meta.short, nil
+	end
+	if mode == "off" or isYardBand then
+		if isYardBand and mode == "estimate" and yd then
+			return yd, nil
+		end
+		return meta.label, nil
+	end
+	return meta.label, yd
+end
+
+function bar:UpdateSniperPips(now, demo, band)
+	local sf = self.sniperFrame
+	local cells = self.sniperCells
+	local db = ns.db
+	if not sf or not cells or not db then
+		return
+	end
+	if not db.rangeSniperPips or self.rangeStyle == "text" then
+		if self.sniperLit ~= -1 then
+			self.sniperLit = -1
+			sf:Hide()
+		end
+		return
+	end
+	local uses = ns.SniperUses and ns.SniperUses(now) or 0
+	if demo and band == "SNIPER" and uses == 0 then
+		uses = 2
+	end
+	if uses <= 0 then
+		if self.sniperLit ~= 0 then
+			self.sniperLit = 0
+			sf:Hide()
+			if self.rangeStyle == "strip" then
+				self.rangeSubText:ClearAllPoints()
+				self.rangeSubText:SetPoint("RIGHT", self.parts.range.frame, "RIGHT", -6, 0)
+			end
+		end
+		return
+	end
+	if self.sniperLit ~= uses then
+		self.sniperLit = uses
+		for i = 1, 3 do
+			local lit = (4 - i) <= uses
+			Tint(cells[i].fill, SNIPER_GOLD[1], SNIPER_GOLD[2], SNIPER_GOLD[3], lit and 1 or 0.18)
+		end
+		if self.rangeStyle == "strip" then
+			self.rangeSubText:ClearAllPoints()
+			self.rangeSubText:SetPoint("RIGHT", sf, "LEFT", -5, 0)
+		end
+		sf:Show()
+	end
+end
+
 function bar:UpdateRangePart(now, demo, timerAlpha, dt)
 	local db = ns.db
 	local part = self.parts.range
-	local state
-	local label
+	local band
 	local distance
+	local mode = db.rangeDistance or "bracket"
 
 	if demo then
-		state = "in"
-		label = "In range"
-		local mode = db.rangeDistance
-		if mode == "bracket" then
-			distance = "20-25 yd"
-		elseif mode == "estimate" then
-			distance = "~23 yd"
+		local idx = (math.floor(now / 2.2) % #DEMO_BANDS) + 1
+		band = DEMO_BANDS[idx]
+		local demoMeta = ns.RANGE_BANDS[band]
+		if demoMeta then
+			distance = ns.FormatDistance(demoMeta.state, demoMeta.lo, demoMeta.hi, mode)
 		end
 	else
-		state = ns.range.state
-		if state then
-			if db.rangeText then
-				label = ns.RANGE_WORDS[state]
-			end
-			if db.rangeDistance ~= "off" then
-				distance = ns.range.distance
-			end
-		end
+		band = ns.range.band
+		distance = ns.range.distance
 	end
 
-	local show = state and (demo or timerAlpha > 0.02 or (db.rangeWhenIdle and ns.isHunter))
+	local opacity = (db.opacity or 100) / 100
+	local show = band and (demo or timerAlpha > 0.02 or (db.rangeWhenIdle and ns.isHunter))
 	if not show then
 		part.visible = false
-		UpdateFade(part, false, dt)
+		self:UpdateSniperPips(now, false, nil)
+		UpdateFade(part, false, dt, opacity)
 		return
 	end
 
-	local colour = ns.RANGE_COLOURS[state]
-	if not colour then
+	local meta = ns.RANGE_BANDS[band]
+	if not meta then
 		part.visible = false
-		UpdateFade(part, false, dt)
+		self:UpdateSniperPips(now, false, nil)
+		UpdateFade(part, false, dt, opacity)
 		return
 	end
 
-	local text = nil
-	if label and distance then
-		text = label .. "  " .. distance
-	elseif label then
-		text = label
-	elseif distance then
-		text = distance
-	end
-
+	local colour = meta.color
+	local style = self.rangeStyle or "pill"
 	local rangeText = self.rangeText
-	SetText(rangeText, text or "")
-	SetTextColour(rangeText, colour[1], colour[2], colour[3], 1)
+	local rangeSubText = self.rangeSubText
+	local mainLabel, subLabel = FormatBandCopy(band, meta, distance, mode, db.rangeText)
 
-	local dot = self.rangeDot
-	Tint(dot, colour[1], colour[2], colour[3], 1)
-
-	local anchorKey = string.format("%s|%s", self.rangeSide or "right", (text and text ~= "") and "text" or "empty")
-	if self.rangeAnchorKey ~= anchorKey then
-		self.rangeAnchorKey = anchorKey
-		rangeText:SetJustifyH(self.rangeSide == "left" and "LEFT" or "RIGHT")
-		rangeText:ClearAllPoints()
-		dot:ClearAllPoints()
-		if self.rangeSide == "left" then
-			local shift = 0
-			if text and text ~= "" then
-				shift = (self.dotSize or 5) + 4
-			end
-			rangeText:SetPoint("LEFT", part.frame, "LEFT", shift, 0)
-			dot:SetPoint("LEFT", part.frame, "LEFT", 0, 0)
-		else
-			rangeText:SetPoint("RIGHT", part.frame, "RIGHT", 0, 0)
-			if text and text ~= "" then
-				dot:SetPoint("RIGHT", rangeText, "LEFT", -4, 0)
+	if style == "text" then
+		local text = subLabel and (mainLabel .. "  " .. subLabel) or mainLabel
+		SetText(rangeText, text or "")
+		SetTextColour(rangeText, colour[1], colour[2], colour[3], 1)
+		local dot = self.rangeDot
+		Tint(dot, colour[1], colour[2], colour[3], 1)
+		local anchorKey = string.format("%s|%s", self.rangeSide or "right", (text and text ~= "") and "text" or "empty")
+		if self.rangeAnchorKey ~= anchorKey then
+			self.rangeAnchorKey = anchorKey
+			rangeText:SetJustifyH(self.rangeSide == "left" and "LEFT" or "RIGHT")
+			rangeText:ClearAllPoints()
+			dot:ClearAllPoints()
+			if self.rangeSide == "left" then
+				local shift = (text and text ~= "") and ((self.dotSize or 5) + 4) or 0
+				rangeText:SetPoint("LEFT", part.frame, "LEFT", shift, 0)
+				dot:SetPoint("LEFT", part.frame, "LEFT", 0, 0)
 			else
-				dot:SetPoint("RIGHT", part.frame, "RIGHT", 0, 0)
+				rangeText:SetPoint("RIGHT", part.frame, "RIGHT", 0, 0)
+				if text and text ~= "" then
+					dot:SetPoint("RIGHT", rangeText, "LEFT", -4, 0)
+				else
+					dot:SetPoint("RIGHT", part.frame, "RIGHT", 0, 0)
+				end
 			end
+		end
+	elseif style == "strip" then
+		Tint(self.rangeBg, colour[1], colour[2], colour[3], 0.96)
+		SetText(rangeText, mainLabel or "")
+		SetTextColour(rangeText, 1, 1, 1, 1)
+		local rightText = subLabel or (meta.state == "in" and "In range" or "")
+		SetText(rangeSubText, rightText)
+		SetTextColour(rangeSubText, 1, 1, 1, 0.92)
+	elseif style == "wing" then
+		Tint(self.rangeBg, colour[1], colour[2], colour[3], 0.96)
+		local topText = (mode == "yards") and (distance or meta.yd or meta.short) or meta.short
+		local botText = (mode == "yards" or mode == "off") and "" or (distance or meta.yd or "")
+		SetText(rangeText, topText or "")
+		SetTextColour(rangeText, 1, 1, 1, 1)
+		SetText(rangeSubText, botText or "")
+		SetTextColour(rangeSubText, 1, 1, 1, 0.90)
+	elseif style == "gauge" then
+		Tint(self.rangeBg, 0.06, 0.06, 0.08, 0.94)
+		Tint(self.rangeGaugeFill, colour[1], colour[2], colour[3], 0.96)
+		local gw = math.max(1, math.floor((self.rangeBoxW or 156) * (meta.pct or 1) + 0.5))
+		self.rangeGaugeFill:SetWidth(gw)
+		local text = subLabel and (mainLabel .. " " .. subLabel) or mainLabel
+		SetText(rangeText, text or "")
+		SetTextColour(rangeText, 1, 1, 1, 1)
+	else
+		Tint(self.rangeBg, colour[1], colour[2], colour[3], 0.96)
+		local text = subLabel and (mainLabel .. "  " .. subLabel) or mainLabel
+		SetText(rangeText, text or "")
+		SetTextColour(rangeText, 1, 1, 1, 1)
+		local tw = 0
+		if type(rangeText.GetStringWidth) == "function" then
+			local ok, w = pcall(rangeText.GetStringWidth, rangeText)
+			tw = (ok and tonumber(w)) or 0
+		end
+		local wantW = math.max(self.rangeBoxW or 108, math.min(db.width or 220, math.ceil(tw + 20)))
+		if self.rangeWidth ~= wantW then
+			self.rangeWidth = wantW
+			part.frame:SetWidth(wantW)
 		end
 	end
 
+	self:UpdateSniperPips(now, demo, band)
 	part.visible = true
-	UpdateFade(part, true, dt)
+	UpdateFade(part, true, dt, opacity)
 end
 
 function bar:TimerVisible(mode, state, demo)
@@ -1267,7 +1753,7 @@ function bar:Update(now, dt)
 			self.statusBar:SetValue(0)
 		end
 		UpdateFade(self.parts.timer, false, dt)
-		UpdateFade(self.parts.range, false, dt)
+		self:UpdateRangePart(now, demo, 0, dt)
 		return
 	end
 
@@ -1330,14 +1816,23 @@ end
 
 function ns.OnSettingChanged()
 	if bar.frame then
+		bar.iconTexPath = nil
 		bar:Layout()
+		ns.RefreshBarIcon()
+	end
+	if ns.SyncAutoMelee then
+		ns.SyncAutoMelee()
 	end
 	ns.RefreshPins()
 end
 
 function ns.ResetPosition()
 	ns.db.point = nil
+	ns.db.rangePoint = nil
 	ns.ApplyPosition()
+	if bar.frame then
+		bar:Layout()
+	end
 end
 
 local function IsHunter()
@@ -1386,6 +1881,11 @@ local EVENT_LIST = {
 	"BAG_UPDATE_DELAYED",
 	"PLAYER_EQUIPMENT_CHANGED",
 	"ZONE_CHANGED_NEW_AREA",
+	"PLAYER_TARGET_CHANGED",
+	"SPELLS_CHANGED",
+	"PLAYER_LOGOUT",
+	"ADDON_ACTION_BLOCKED",
+	"ADDON_ACTION_FORBIDDEN",
 }
 
 for _, event in ipairs(EVENT_LIST) do
@@ -1423,13 +1923,30 @@ function ns.OnEvent(event, ...)
 	if event == "PLAYER_LOGIN" then
 		ns.isHunter = IsHunter()
 		ns.RequestDistanceItems()
+		ns.RefreshBarIcon()
+		ns.SyncAutoMelee()
 		ns.UpdateAmmo(now)
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		ns.isHunter = IsHunter()
 		ns.ResetMovement(now)
+		ns.RefreshBarIcon()
+		ns.SyncAutoMelee()
 		ns.UpdateAmmo(now)
 		ns.SetupPins()
 		ns.RefreshPins()
+		if ns.ScheduleUpdatePopup then
+			ns.ScheduleUpdatePopup()
+		end
+	elseif event == "PLAYER_TARGET_CHANGED" then
+		ns.OnTargetChanged(now)
+	elseif event == "SPELLS_CHANGED" then
+		ns.OnSpellsChanged()
+		bar.iconTexPath = nil
+		ns.RefreshBarIcon()
+	elseif event == "PLAYER_LOGOUT" then
+		ns.RestoreAutoMelee()
+	elseif event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
+		ns.OnActionBlocked(...)
 	elseif event == "PLAYER_SWING" then
 		local duration, swingType = ...
 		swingType = ns.PlainNumber(swingType)
@@ -1454,6 +1971,9 @@ function ns.OnEvent(event, ...)
 		ns.SetMeleeAuto(true)
 	elseif event == "PLAYER_LEAVE_COMBAT" or event == "PLAYER_REGEN_ENABLED" then
 		ns.SetMeleeAuto(false)
+		if event == "PLAYER_REGEN_ENABLED" and ns.TryPendingUpdatePopup then
+			ns.TryPendingUpdatePopup()
+		end
 	elseif event == "PLAYER_STARTED_MOVING" then
 		ns.OnMovementEvent(true, now)
 	elseif event == "PLAYER_STOPPED_MOVING" then
@@ -1482,6 +2002,7 @@ function ns.OnEvent(event, ...)
 		local unit, guid, spellID = ...
 		if unit == "player" then
 			ns.OnSpellSucceeded(spellID, guid, now)
+			ns.OnSniperSpell(spellID, now)
 		end
 	elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
 		local unit = ...
@@ -1497,6 +2018,7 @@ function ns.OnEvent(event, ...)
 		local unit, updateInfo = ...
 		if unit == "player" then
 			ns.OnPlayerAura(updateInfo, now)
+			ns.OnSniperAura(now)
 		end
 	elseif event == "UI_ERROR_MESSAGE" then
 		ns.OnErrorMessage(now, ...)
@@ -1517,6 +2039,10 @@ function ns.OnEvent(event, ...)
 		local slot = ...
 		if slot == 18 or slot == 0 then
 			ns.RefreshPins()
+		end
+		if slot == 18 then
+			bar.iconTexPath = nil
+			ns.RefreshBarIcon()
 		end
 		ns.ammo.last = 0
 		ns.UpdateAmmo(now)
@@ -1539,6 +2065,7 @@ local SLASH_COMMANDS = {
 	lock = "lock",
 	unlock = "unlock",
 	move = "move",
+	welcome = "welcome",
 	record = "record",
 	["record on"] = "record on",
 	["record off"] = "record off",
@@ -1555,6 +2082,10 @@ local function SlashHandler(input)
 	if action == "toggle" then
 		if ns.ToggleOptions then
 			ns.ToggleOptions()
+		end
+	elseif action == "welcome" then
+		if ns.ShowUpdatePopup then
+			ns.ShowUpdatePopup(true)
 		end
 	elseif action == "reset" then
 		ns.ResetPosition()

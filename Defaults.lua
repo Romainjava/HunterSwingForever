@@ -3,6 +3,8 @@ local ADDON, ns = ...
 ns.addonName = ADDON
 ns.fontDir = "Interface\\AddOns\\" .. ADDON .. "\\Media\\Fonts\\"
 
+ns.WHATS_NEW_VERSION = 1
+
 local DEFAULTS = {
 	width = 220,
 	barHeight = 10,
@@ -11,6 +13,7 @@ local DEFAULTS = {
 	font = "Fonts\\2002B.ttf",
 	outline = "",
 	layout = "standard",
+	barIcon = "off",
 	texture = "Interface\\Buttons\\WHITE8X8",
 	gradient = true,
 	opacity = 100,
@@ -27,11 +30,17 @@ local DEFAULTS = {
 	showStandBar = true,
 	ammoDisplay = "percent",
 	rangeEnabled = true,
+	rangeStyle = "text",
 	rangeText = true,
 	rangeCombatOnly = false,
 	rangeWhenIdle = true,
 	rangePosition = "belowRight",
 	rangeDistance = "bracket",
+	rangeSniperPips = true,
+	rangeAutoMeleeStop = false,
+	rangeAutoMeleeZero = false,
+	rangeBlocked = {},
+	whatsNewSeen = 0,
 	retryModel = true,
 	meleeResetsRanged = true,
 	hasteWindup = true,
@@ -50,7 +59,7 @@ local DEFAULTS = {
 		text = { 0.95, 0.95, 0.95, 1 },
 		melee = { 1.00, 0.78, 0.30, 1 },
 	},
-	configVersion = 6,
+	configVersion = 7,
 	calib = { stand = {}, early = {}, missed = {} },
 	shotLog = {},
 	recording = false,
@@ -177,9 +186,16 @@ ns.OUTLINES = {
 }
 
 ns.LAYOUTS = {
-	{ label = "Horizontal, text above", value = "standard" },
+	{ label = "Clean (icon bar)", value = "clean" },
+	{ label = "Standard, text above", value = "standard" },
 	{ label = "Horizontal, one row", value = "row" },
 	{ label = "Vertical", value = "vertical" },
+}
+
+ns.BAR_ICONS = {
+	{ label = "Auto Shot / weapon", value = "autoshot" },
+	{ label = "Aimed Shot", value = "aimed" },
+	{ label = "Off", value = "off" },
 }
 
 ns.TEXTURES = {
@@ -188,17 +204,29 @@ ns.TEXTURES = {
 	{ label = "Raid", value = "Interface\\RaidFrame\\Raid-Bar-Hp-Fill" },
 }
 
+ns.RANGE_STYLES = {
+	{ label = "Pill badge", value = "pill" },
+	{ label = "Full strip", value = "strip" },
+	{ label = "Side wing", value = "wing" },
+	{ label = "Mini gauge", value = "gauge" },
+	{ label = "Classic text", value = "text" },
+}
+
 ns.RANGE_POSITIONS = {
+	{ label = "Above bar", value = "above" },
+	{ label = "Below bar", value = "below" },
+	{ label = "Left of bar", value = "left" },
+	{ label = "Right of bar", value = "right" },
 	{ label = "Below, right", value = "belowRight" },
 	{ label = "Below, left", value = "belowLeft" },
-	{ label = "Right of bar", value = "right" },
-	{ label = "Left of bar", value = "left" },
+	{ label = "Detached (drag)", value = "free" },
 }
 
 ns.DISTANCE_MODES = {
-	{ label = "Off", value = "off" },
-	{ label = "Range (20-25 yd)", value = "bracket" },
-	{ label = "Number (~23 yd)", value = "estimate" },
+	{ label = "Bands + yards", value = "bracket" },
+	{ label = "Bands + ~yards", value = "estimate" },
+	{ label = "Yards only", value = "yards" },
+	{ label = "Bands only", value = "off" },
 }
 
 ns.AMMO_MODES = {
@@ -347,7 +375,7 @@ function ns.LoadSaved()
 	end
 
 	Merge(db, DEFAULTS)
-	db.configVersion = 6
+	db.configVersion = 7
 
 	local calib = db.calib
 	db.calib = {
@@ -368,13 +396,17 @@ end
 function ns.ResetSaved()
 	local old = ns.db or {}
 	local keepPoint = old.point
+	local keepRangePoint = old.rangePoint
+	local keepSeen = tonumber(old.whatsNewSeen) or 0
 	local keepCalib = ns.Copy(old.calib or DEFAULTS.calib)
 	local keepLog = ns.Copy(old.shotLog or {})
 
 	local db = {}
 	Merge(db, DEFAULTS)
-	db.configVersion = 6
+	db.configVersion = 7
 	db.point = keepPoint
+	db.rangePoint = keepRangePoint
+	db.whatsNewSeen = keepSeen
 	db.calib = { stand = CleanMeasures(keepCalib.stand), early = CleanMeasures(keepCalib.early), missed = CleanMeasures(keepCalib.missed) }
 	db.shotLog = CleanShotLog(keepLog)
 	db.recording = old.recording == true
@@ -383,6 +415,40 @@ function ns.ResetSaved()
 	HunterSwingForeverDB = db
 	ns.db = db
 	ns.ResetMedian()
+end
+
+function ns.ApplyCleanPreset()
+	local db = ns.db
+	if not db then
+		return
+	end
+	db.layout = "clean"
+	db.barHeight = 18
+	db.barIcon = "autoshot"
+	db.rangeEnabled = true
+	db.rangeStyle = "pill"
+	db.rangePosition = "above"
+	db.rangeDistance = "bracket"
+	db.rangeText = true
+	db.rangeSniperPips = true
+	db.ammoDisplay = "percent"
+	db.showCountdown = true
+end
+
+function ns.ApplyClassicPreset()
+	local db = ns.db
+	if not db then
+		return
+	end
+	db.layout = "standard"
+	db.barHeight = 10
+	db.barIcon = "off"
+	db.rangeStyle = "text"
+	db.rangePosition = "belowRight"
+	db.showStandBar = true
+	db.showStatus = true
+	db.showSpeed = true
+	db.showShots = true
 end
 
 function ns.Colour(key)
