@@ -73,26 +73,12 @@ local function Copy(value)
 end
 ns.Copy = Copy
 
-local function EqualsWithoutError(value, expected)
-	return pcall(function()
-		return value == expected
-	end)
-end
-
 function ns.IsSecret(value)
 	local checker = rawget(_G, "issecretvalue")
 	if type(checker) ~= "function" then
 		return false
 	end
-	local checked, result = pcall(checker, value)
-	if not checked then
-		return true
-	end
-	local comparable, secret = EqualsWithoutError(result, true)
-	if not comparable then
-		return true
-	end
-	return secret
+	return checker(value) == true
 end
 
 function ns.PlainNumber(value)

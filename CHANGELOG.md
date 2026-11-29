@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.0.2 - 2026-11-29
+
+### New
+- Native read-only OpenMap integration (`OpenMapAPI`): ammo vendor pins display seamlessly across zone borders and stay above OpenMap's stitched map layers.
+- Capital city ammo vendors (Stormwind, Ironforge, Darnassus, Orgrimmar, Thunder Bluff, Undercity) now also project onto their surrounding zone maps.
+
+### Tweak
+- Rebuilt world map vendor pins as lightweight viewport-culled pooled frames on `WorldMapFrame:GetCanvas()` (instant draw on map open, zero taint, constant on-screen icon size when zooming out).
+- Eliminated per-frame closure allocations during world map zoom/pan and added a stationary cache on the minimap (`~0.05 ms/frame` average).
+- Multi-ammo vendors now display the bullet icon when a gun is equipped.
+
+### Bugfix
+- Fixed the `/hsf` options window: restored the panel title, sliders, dropdown spacing, and non-overlapping Timing checkboxes.
+- Fixed world map ammo vendor pins failing to appear or intermittently disappearing when opening or zooming out of the map.
+- Fixed minimap vendor pin axis orientation and added a zoom-diameter fallback when `C_Minimap.GetViewRadius` is unavailable.
+
+### Français
+
+#### Nouveautés
+- Intégration native en lecture seule d'OpenMap (`OpenMapAPI`) : les pins de vendeurs de munitions s'affichent sans coupure entre les zones et restent au-dessus des couches de carte OpenMap.
+- Les vendeurs des capitales (Hurlevent, Forgefer, Darnassus, Orgrimmar, Pitons-du-Tonnerre, Fossoyeuse) apparaissent désormais aussi sur la carte de leur zone environnante.
+
+#### Améliorations
+- Refonte des pins de carte du monde en frames poolées avec culling par viewport sur `WorldMapFrame:GetCanvas()` (affichage instantané à l'ouverture, zéro taint, taille constante au dézoom).
+- Suppression des allocations par frame au zoom/dézoom et ajout d'un cache d'immobilité sur la minicarte (`~0,05 ms/frame` en moyenne).
+- Les vendeurs multi-munitions affichent désormais l'icône de balle lorsqu'un fusil est équipé.
+
+#### Corrections
+- Correction de la fenêtre d'options `/hsf` : titre, curseurs, espacement des menus déroulants et cases Timing sans chevauchement.
+- Correction des pins de carte du monde qui n'apparaissaient plus ou disparaissaient à l'ouverture ou au dézoom.
+- Correction de l'orientation des axes sur la minicarte et ajout d'un fallback de rayon de vue quand `C_Minimap.GetViewRadius` est absent.
+
 ## 1.0.1 - 2026-11-26
 
 Major Auto Shot timing accuracy update aligned with WoW Forever mechanics.

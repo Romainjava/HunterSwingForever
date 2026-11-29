@@ -30,7 +30,8 @@ local MINIMAP_DIAMETERS = {
 local PIN_START_SCALE = 1.0
 local PIN_END_SCALE = 1.2
 local WORLD_MERGE_PX = 12
-local VIEW_PAD = 0.2
+local VIEW_PAD = 0.5
+local CULL_INTERVAL = 0.1
 
 ns.VENDOR_ICONS = ICONS
 ns.VENDOR_FACTIONS = FACTIONS
@@ -433,21 +434,27 @@ end
 
 function ns.RenderPin(pin)
 	local size = pin.pinSize or 18
-	if type(pin.SetSize) == "function" then
+	if pin.hsfSize ~= size and type(pin.SetSize) == "function" then
+		pin.hsfSize = size
 		pin:SetSize(size, size)
 	end
-	local colour = FACTIONS[pin.faction] or FACTIONS.N
-	if pin.Ring and pin.Ring.SetVertexColor then
+	local faction = pin.faction or "N"
+	if pin.hsfFaction ~= faction and pin.Ring and pin.Ring.SetVertexColor then
+		pin.hsfFaction = faction
+		local colour = FACTIONS[faction] or FACTIONS.N
 		pin.Ring:SetVertexColor(colour[1], colour[2], colour[3], 1)
 	end
-	if pin.Icon and pin.Icon.SetTexture then
-		pin.Icon:SetTexture(ICONS[pin.kind] or ICONS.arrow)
+	local kind = pin.kind or "arrow"
+	if pin.hsfKind ~= kind and pin.Icon and pin.Icon.SetTexture then
+		pin.hsfKind = kind
+		pin.Icon:SetTexture(ICONS[kind] or ICONS.arrow)
 		if pin.Icon.SetTexCoord then
 			pin.Icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 		end
 	end
-	if pin.Count and pin.Count.SetText then
-		local count = pin.vendors and #pin.vendors or 0
+	local count = pin.vendors and #pin.vendors or 0
+	if pin.hsfCount ~= count and pin.Count and pin.Count.SetText then
+		pin.hsfCount = count
 		pin.Count:SetText(count > 1 and tostring(count) or "")
 	end
 end
@@ -582,6 +589,7 @@ local world = {
 	winX1 = 0,
 	winY1 = 0,
 	winW = 0,
+	cullAcc = 0,
 	filterKey = nil,
 	hovered = nil,
 	pressed = nil,
@@ -715,9 +723,17 @@ local function PlaceWorldPin(pin, s)
 	if not canvas then
 		return
 	end
-	pin:SetScale(s)
-	pin:ClearAllPoints()
-	pin:SetPoint("CENTER", canvas, "TOPLEFT", (pin.nx * world.width) / s, -(pin.ny * world.height) / s)
+	local px = (pin.nx * world.width) / s
+	local py = -(pin.ny * world.height) / s
+	if pin.hsfScale ~= s then
+		pin.hsfScale = s
+		pin:SetScale(s)
+	end
+	if pin.hsfPx ~= px or pin.hsfPy ~= py then
+		pin.hsfPx = px
+		pin.hsfPy = py
+		pin:SetPoint("CENTER", canvas, "TOPLEFT", px, py)
+	end
 end
 
 local function RescaleWorldPins()
@@ -731,7 +747,8 @@ local function ApplyWorldAlpha()
 	local alpha = world.alpha or 1
 	for index = 1, world.used do
 		local pin = world.pins[index]
-		if type(pin.SetAlpha) == "function" then
+		if pin.hsfAlpha ~= alpha and type(pin.SetAlpha) == "function" then
+			pin.hsfAlpha = alpha
 			pin:SetAlpha(alpha)
 		end
 	end
@@ -745,17 +762,14 @@ local function ViewRect(canvas, canvasW, canvasH)
 	if type(canvas.GetLeft) ~= "function" or type(scroll.GetLeft) ~= "function" then
 		return 0, 0, 1, 1
 	end
-	local okC, cl, ct, cs = pcall(function()
-		return canvas:GetLeft(), canvas:GetTop(), canvas:GetEffectiveScale()
-	end)
-	local okS, fl, ft, fr, fb, fs = pcall(function()
-		return scroll:GetLeft(), scroll:GetTop(), scroll:GetRight(), scroll:GetBottom(), scroll:GetEffectiveScale()
-	end)
-	if not (okC and okS) then
-		return 0, 0, 1, 1
-	end
-	cl, ct, cs = ns.PlainNumber(cl), ns.PlainNumber(ct), ns.PlainNumber(cs)
-	fl, ft, fr, fb, fs = ns.PlainNumber(fl), ns.PlainNumber(ft), ns.PlainNumber(fr), ns.PlainNumber(fb), ns.PlainNumber(fs)
+	local cl = canvas:GetLeft()
+	local ct = canvas:GetTop()
+	local cs = canvas:GetEffectiveScale()
+	local fl = scroll:GetLeft()
+	local ft = scroll:GetTop()
+	local fr = scroll:GetRight()
+	local fb = scroll:GetBottom()
+	local fs = scroll:GetEffectiveScale()
 	if not (cl and ct and cs and cs > 0 and fl and ft and fr and fb and fs and fr > fl and ft > fb) then
 		return 0, 0, 1, 1
 	end
@@ -764,35 +778,56 @@ local function ViewRect(canvas, canvasW, canvasH)
 	return (fl * fs - cl * cs) * kx, (ct * cs - ft * fs) * ky, (fr * fs - cl * cs) * kx, (ct * cs - fb * fs) * ky
 end
 
-local function AddWorldGroup(groups, entry, pxW, pxH)
+local worldGroups = {}
+local worldGroupCount = 0
+
+local function AddWorldGroup(x, y, faction, kind, small, homeMap, vendor, pxW, pxH)
 	local mergeSq = WORLD_MERGE_PX * WORLD_MERGE_PX
-	for _, group in ipairs(groups) do
-		if group.faction == entry.faction and group.small == entry.small then
-			local dx = (group.x - entry.x) * pxW
-			local dy = (group.y - entry.y) * pxH
+	for index = 1, worldGroupCount do
+		local group = worldGroups[index]
+		if group.faction == faction and group.small == small then
+			local dx = (group.x - x) * pxW
+			local dy = (group.y - y) * pxH
 			if dx * dx + dy * dy <= mergeSq then
 				local count = group.count
-				group.x = (group.x * count + entry.x) / (count + 1)
-				group.y = (group.y * count + entry.y) / (count + 1)
+				group.x = (group.x * count + x) / (count + 1)
+				group.y = (group.y * count + y) / (count + 1)
 				group.count = count + 1
-				group.vendors[#group.vendors + 1] = entry.vendor
-				if group.homeMap ~= entry.homeMap then
+				group.vendors[count + 1] = vendor
+				if group.homeMap ~= homeMap then
 					group.homeMap = nil
 				end
 				return
 			end
 		end
 	end
-	groups[#groups + 1] = {
-		x = entry.x,
-		y = entry.y,
-		faction = entry.faction,
-		kind = entry.kind,
-		small = entry.small,
-		homeMap = entry.homeMap,
-		count = 1,
-		vendors = { entry.vendor },
-	}
+	worldGroupCount = worldGroupCount + 1
+	local group = worldGroups[worldGroupCount]
+	if group then
+		local vendors = group.vendors
+		for i = 2, #vendors do
+			vendors[i] = nil
+		end
+		vendors[1] = vendor
+		group.x = x
+		group.y = y
+		group.faction = faction
+		group.kind = kind
+		group.small = small
+		group.homeMap = homeMap
+		group.count = 1
+	else
+		worldGroups[worldGroupCount] = {
+			x = x,
+			y = y,
+			faction = faction,
+			kind = kind,
+			small = small,
+			homeMap = homeMap,
+			count = 1,
+			vendors = { vendor },
+		}
+	end
 end
 
 local function ReadWorldView()
@@ -801,34 +836,158 @@ local function ReadWorldView()
 	if not map or not canvas then
 		return nil
 	end
-	local okID, rawID = pcall(map.GetMapID, map)
-	local mapID = okID and ns.PlainNumber(rawID) or nil
-	local w = type(canvas.GetWidth) == "function" and ns.PlainNumber(canvas:GetWidth()) or 0
-	local h = type(canvas.GetHeight) == "function" and ns.PlainNumber(canvas:GetHeight()) or 0
-	local scale = type(map.GetCanvasScale) == "function" and ns.PlainNumber(map:GetCanvasScale()) or 1
-	if not scale or scale <= 0 then
+	local mapID = map:GetMapID()
+	if type(mapID) ~= "number" then
+		mapID = nil
+	end
+	local w = canvas.GetWidth and canvas:GetWidth() or 0
+	local h = canvas.GetHeight and canvas:GetHeight() or 0
+	local scale = map.GetCanvasScale and map:GetCanvasScale() or 1
+	if type(scale) ~= "number" or scale <= 0 then
 		scale = 1
 	end
 	local zoom = 0
-	if type(map.GetCanvasZoomPercent) == "function" and (type(map.HasZoomLevels) ~= "function" or map:HasZoomLevels()) then
-		local okZ, z = pcall(map.GetCanvasZoomPercent, map)
-		zoom = okZ and ns.PlainNumber(z) or 0
-		if zoom < 0 then
+	if map.GetCanvasZoomPercent and (not map.HasZoomLevels or map:HasZoomLevels()) then
+		zoom = map:GetCanvasZoomPercent() or 0
+		if type(zoom) ~= "number" or zoom < 0 then
 			zoom = 0
 		elseif zoom > 1 then
 			zoom = 1
 		end
 	end
-	local pinScale = type(map.GetGlobalPinScale) == "function" and ns.PlainNumber(map:GetGlobalPinScale()) or 1
-	if not pinScale or pinScale <= 0 then
+	local pinScale = map.GetGlobalPinScale and map:GetGlobalPinScale() or 1
+	if type(pinScale) ~= "number" or pinScale <= 0 then
 		pinScale = 1
 	end
-	local alpha = type(map.GetGlobalAlpha) == "function" and ns.PlainNumber(map:GetGlobalAlpha()) or 1
-	if not alpha then
+	local alpha = map.GetGlobalAlpha and map:GetGlobalAlpha() or 1
+	if type(alpha) ~= "number" then
 		alpha = 1
 	end
 	local api = OpenMapAPIReady()
 	return mapID, w or 0, h or 0, scale, zoom, pinScale, alpha, api
+end
+
+local function BuildWorldMapPinsInner()
+	local map = WorldMapFrame
+	local canvas = world.canvas
+	local db = ns.db
+	local mapID = world.mapID
+	if not mapID or world.width <= 0 or world.height <= 0 then
+		world.used = 0
+		HideWorldPins(1)
+		return
+	end
+
+	local info = MapInfo(mapID)
+	local mapType = info and info.mapType
+	local continent = (Enum and Enum.UIMapType and Enum.UIMapType.Continent) or 2
+	if mapType and mapType < continent then
+		world.used = 0
+		HideWorldPins(1)
+		return
+	end
+	local isContinent = mapType == continent
+	if isContinent and not db.vendorContinent then
+		world.used = 0
+		HideWorldPins(1)
+		return
+	end
+
+	local vx0, vy0, vx1, vy1 = ViewRect(canvas, world.width, world.height)
+	local vw = math.max(0.01, vx1 - vx0)
+	local vh = math.max(0.01, vy1 - vy0)
+	local padX = vw * VIEW_PAD
+	local padY = vh * VIEW_PAD
+	local x0, y0, x1, y1 = vx0 - padX, vy0 - padY, vx1 + padX, vy1 + padY
+	world.winX0, world.winY0, world.winX1, world.winY1 = x0, y0, x1, y1
+	world.winW = vw
+	world.cullAcc = 0
+
+	local api = world.stitched and OpenMapAPIReady() or nil
+	local canvasFromWorld = api and type(api.CanvasFromWorldPos) == "function" and api.CanvasFromWorldPos or nil
+	local visibleVendors, wanted, filterKey = VisibleVendorsCached()
+	world.filterKey = filterKey
+
+	local normalSize = isContinent and 13 or 18
+	local pxW = world.width * world.scale
+	local pxH = world.height * world.scale
+	worldGroupCount = 0
+
+	if canvasFromWorld then
+		for index = 1, #visibleVendors do
+			local vendor = visibleVendors[index]
+			local cont, north, west = VendorWorldPos(vendor)
+			if cont and north and west then
+				local cx, cy = canvasFromWorld(cont, north, west)
+				if type(cx) == "number" and type(cy) == "number" and cx >= x0 and cx <= x1 and cy >= y0 and cy <= y1 then
+					local vendorMap = ns.ResolveMapID(vendor.mapId) or vendor.mapId
+					local homeMap = isContinent and vendorMap or nil
+					AddWorldGroup(cx, cy, vendor.faction, VendorIconKind(vendor, wanted), isContinent, homeMap, vendor, pxW, pxH)
+				end
+			end
+		end
+	else
+		local cx0 = math.max(0, x0)
+		local cy0 = math.max(0, y0)
+		local cx1 = math.min(1, x1)
+		local cy1 = math.min(1, y1)
+		for index = 1, #visibleVendors do
+			local vendor = visibleVendors[index]
+			local vendorMap = ns.ResolveMapID(vendor.mapId) or vendor.mapId
+			local x, y, small, homeMap
+			if vendorMap == mapID then
+				x, y = vendor.x, vendor.y
+				small = false
+			else
+				local left, right, top, bottom = MapRectOnMap(vendorMap, mapID)
+				if left then
+					x = left + vendor.x * (right - left)
+					y = top + vendor.y * (bottom - top)
+					small = true
+					homeMap = vendorMap
+				end
+			end
+			if x and y and x >= cx0 and x <= cx1 and y >= cy0 and y <= cy1 then
+				AddWorldGroup(x, y, vendor.faction, VendorIconKind(vendor, wanted), small, homeMap, vendor, pxW, pxH)
+			end
+		end
+	end
+
+	local s = WorldPinScale()
+	local level = WorldPinLevel(map, canvas, api)
+	local locked = Locked()
+	local alpha = world.alpha or 1
+
+	for index = 1, worldGroupCount do
+		local group = worldGroups[index]
+		local pin = AcquireWorldPin(index)
+		pin.vendors = group.vendors
+		pin.faction = group.faction
+		pin.kind = group.kind
+		pin.small = group.small
+		pin.homeMap = group.homeMap
+		pin.pinSize = group.small and 13 or normalSize
+		pin.nx = group.x
+		pin.ny = group.y
+		ns.RenderPin(pin)
+		if pin.hsfLevel ~= level and type(pin.SetFrameLevel) == "function" then
+			if locked then
+				world.levelPending = true
+			else
+				pcall(pin.SetFrameLevel, pin, level)
+				pin.hsfLevel = level
+			end
+		end
+		if pin.hsfAlpha ~= alpha and type(pin.SetAlpha) == "function" then
+			pin.hsfAlpha = alpha
+			pin:SetAlpha(alpha)
+		end
+		PlaceWorldPin(pin, s)
+		pin:Show()
+	end
+	world.used = worldGroupCount
+	world.builtOnce = true
+	HideWorldPins(world.used + 1)
 end
 
 function ns.BuildWorldMapPins()
@@ -846,140 +1005,7 @@ function ns.BuildWorldMapPins()
 		return
 	end
 
-	local okBuild, buildError = pcall(function()
-		local mapID = world.mapID
-		if not mapID or world.width <= 0 or world.height <= 0 then
-			world.used = 0
-			HideWorldPins(1)
-			return
-		end
-
-		local info = MapInfo(mapID)
-		local mapType = info and info.mapType
-		local continent = (Enum and Enum.UIMapType and Enum.UIMapType.Continent) or 2
-		if mapType and mapType < continent then
-			world.used = 0
-			HideWorldPins(1)
-			return
-		end
-		local isContinent = mapType == continent
-		if isContinent and not db.vendorContinent then
-			world.used = 0
-			HideWorldPins(1)
-			return
-		end
-
-		local vx0, vy0, vx1, vy1 = ViewRect(canvas, world.width, world.height)
-		local vw = math.max(0.01, vx1 - vx0)
-		local vh = math.max(0.01, vy1 - vy0)
-		local padX = vw * VIEW_PAD
-		local padY = vh * VIEW_PAD
-		local x0, y0, x1, y1 = vx0 - padX, vy0 - padY, vx1 + padX, vy1 + padY
-		world.winX0, world.winY0, world.winX1, world.winY1 = x0, y0, x1, y1
-		world.winW = vw
-
-		local api = world.stitched and OpenMapAPIReady() or nil
-		local useOpenMap = api and type(api.CanvasFromWorldPos) == "function"
-		local visibleVendors, wanted, filterKey = VisibleVendorsCached()
-		world.filterKey = filterKey
-
-		local normalSize = isContinent and 13 or 18
-		local pxW = world.width * world.scale
-		local pxH = world.height * world.scale
-		local groups = {}
-
-		if useOpenMap then
-			for _, vendor in ipairs(visibleVendors) do
-				local cont, north, west = VendorWorldPos(vendor)
-				if cont and north and west then
-					local okPos, cx, cy = pcall(api.CanvasFromWorldPos, cont, north, west)
-					cx = okPos and ns.PlainNumber(cx) or nil
-					cy = okPos and ns.PlainNumber(cy) or nil
-					if cx and cy and cx >= x0 and cx <= x1 and cy >= y0 and cy <= y1 then
-						local vendorMap = ns.ResolveMapID(vendor.mapId) or vendor.mapId
-						local small = isContinent
-						local homeMap = isContinent and vendorMap or nil
-						AddWorldGroup(groups, {
-							x = cx,
-							y = cy,
-							faction = vendor.faction,
-							kind = VendorIconKind(vendor, wanted),
-							small = small,
-							homeMap = homeMap,
-							vendor = vendor,
-						}, pxW, pxH)
-					end
-				end
-			end
-		else
-			local cx0 = math.max(0, x0)
-			local cy0 = math.max(0, y0)
-			local cx1 = math.min(1, x1)
-			local cy1 = math.min(1, y1)
-			for _, vendor in ipairs(visibleVendors) do
-				local vendorMap = ns.ResolveMapID(vendor.mapId) or vendor.mapId
-				local x, y, small, homeMap
-				if vendorMap == mapID then
-					x, y = vendor.x, vendor.y
-					small = false
-				else
-					local left, right, top, bottom = MapRectOnMap(vendorMap, mapID)
-					if left then
-						x = left + vendor.x * (right - left)
-						y = top + vendor.y * (bottom - top)
-						small = true
-						homeMap = vendorMap
-					end
-				end
-				if x and y and x >= cx0 and x <= cx1 and y >= cy0 and y <= cy1 then
-					AddWorldGroup(groups, {
-						x = x,
-						y = y,
-						faction = vendor.faction,
-						kind = VendorIconKind(vendor, wanted),
-						small = small,
-						homeMap = homeMap,
-						vendor = vendor,
-					}, pxW, pxH)
-				end
-			end
-		end
-
-		local s = WorldPinScale()
-		local level = WorldPinLevel(map, canvas, api)
-		local locked = Locked()
-		local alpha = world.alpha or 1
-
-		for index, group in ipairs(groups) do
-			local pin = AcquireWorldPin(index)
-			pin.vendors = group.vendors
-			pin.faction = group.faction
-			pin.kind = group.kind
-			pin.small = group.small
-			pin.homeMap = group.homeMap
-			pin.pinSize = group.small and 13 or normalSize
-			pin.nx = group.x
-			pin.ny = group.y
-			ns.RenderPin(pin)
-			if pin.hsfLevel ~= level and type(pin.SetFrameLevel) == "function" then
-				if locked then
-					world.levelPending = true
-				else
-					pcall(pin.SetFrameLevel, pin, level)
-					pin.hsfLevel = level
-				end
-			end
-			if type(pin.SetAlpha) == "function" then
-				pin:SetAlpha(alpha)
-			end
-			PlaceWorldPin(pin, s)
-			pin:Show()
-		end
-		world.used = #groups
-		world.builtOnce = true
-		HideWorldPins(world.used + 1)
-	end)
-
+	local okBuild, buildError = pcall(BuildWorldMapPinsInner)
 	if not okBuild then
 		world.used = 0
 		HideWorldPins(1)
@@ -996,13 +1022,13 @@ local function ViewportStale()
 		return true
 	end
 	local vw = vx1 - vx0
-	if world.winW > 0 and (vw < world.winW * 0.5 or vw > world.winW * 2.0) then
+	if world.winW > 0 and (vw < world.winW * 0.45 or vw > world.winW * 2.2) then
 		return true
 	end
 	return false
 end
 
-local function WorldOnUpdate()
+local function WorldOnUpdate(_, elapsed)
 	local mapID, w, h, scale, zoom, pinScale, alpha, api = ReadWorldView()
 	if mapID == nil and not world.shown then
 		return
@@ -1041,9 +1067,13 @@ local function WorldOnUpdate()
 		ns.BuildWorldMapPins()
 		return
 	end
-	if ViewportStale() then
-		ns.BuildWorldMapPins()
-		return
+	world.cullAcc = world.cullAcc + (elapsed or 0)
+	if world.cullAcc >= CULL_INTERVAL then
+		world.cullAcc = 0
+		if ViewportStale() then
+			ns.BuildWorldMapPins()
+			return
+		end
 	end
 	if scaled then
 		RescaleWorldPins()
