@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.1.1 - 2026-11-29
+
+### New
+- Rebuilt `/hsf` into a two-tab window starting on **Quick Setup**: pick your bar layout (**Clean + Ammo & Timer**, **Clean + Timer**, **Clean Pure**, **Classic HSF**) and range indicator (**Pill badge**, **Full strip**, **Side wing**, **Mini gauge**) from live clickable visual preview cards, plus quick option checkboxes. Every fine-grained setting remains available in the **Customize** tab.
+
+### Tweak
+- In melee mode, the Clean bar now hides ammo and swaps its left weapon icon to your equipped main-hand melee weapon.
+- Shifted the `/hsf` options window slightly upward so the live preview bar stays clearly visible below it while testing presets.
+
+### Bugfix
+- Fixed ammo icons failing to resolve when `GetInventoryItemTexture("player", 0)` returns a numeric FileDataID on Classic Forever (`16001`), which previously caused truncated `"Bullet..."` fallback text inside the Clean bar.
+
+### Français
+
+#### Nouveautés
+- Refonte de `/hsf` en 2 onglets avec **Quick Setup** par défaut : choisissez votre style de barre (**Clean + Ammo & Timer**, **Clean + Timer**, **Clean Pure**, **Classic HSF**) et votre indicateur de portée (**Pill badge**, **Full strip**, **Side wing**, **Mini gauge**) via des cartes d'aperçu visuel cliquables, accompagnées des cases rapides. Tous les réglages fins restent dans l'onglet **Customize**.
+
+#### Améliorations
+- En mêlée, la barre Clean masque désormais les munitions et remplace son icône gauche par votre arme de mêlée équipée (main droite).
+- La fenêtre `/hsf` est légèrement remontée afin de laisser la barre d'aperçu en direct bien dégagée dessous.
+
+#### Corrections
+- Correction de la détection d'icône de munitions lorsque `GetInventoryItemTexture("player", 0)` renvoie un FileDataID numérique sur Classic Forever (`16001`), ce qui affichait un texte de repli tronqué (`"Bullet..."`) dans la barre Clean.
+
 ## 1.1.0 - 2026-11-29
 
 ### New

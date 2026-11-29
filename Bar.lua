@@ -109,7 +109,16 @@ local function LookupSpellIcon(spellID)
 	return nil
 end
 
-local function ResolveBarIconTexture(mode)
+local function ResolveBarIconTexture(mode, melee)
+	if melee then
+		if type(GetInventoryItemTexture) == "function" then
+			local ok, tex = pcall(GetInventoryItemTexture, "player", 16)
+			if ok and tex and not ns.IsSecret(tex) then
+				return tex
+			end
+		end
+		return "Interface\\Icons\\INV_Sword_04"
+	end
 	if mode == "aimed" then
 		return LookupSpellIcon(19434) or "Interface\\Icons\\INV_Spear_07"
 	end
@@ -126,15 +135,29 @@ function ns.RefreshBarIcon()
 	if not bar.iconTex or not ns.db then
 		return
 	end
-	local mode = ns.db.barIcon or "autoshot"
+	local mode = ns.db.barIcon or "off"
 	if mode == "off" then
 		return
 	end
-	local tex = ResolveBarIconTexture(mode)
+	bar.rangedIconTex = ResolveBarIconTexture(mode, false)
+	bar.meleeIconTex = ResolveBarIconTexture(mode, true)
+	local tex = (bar.mode == "melee") and bar.meleeIconTex or bar.rangedIconTex
 	if tex and bar.iconTexPath ~= tex then
 		bar.iconTexPath = tex
 		bar.iconTex:SetTexture(tex)
 		bar.iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	end
+end
+
+local function ApplyModeBarIcon(self, mode)
+	if not self.iconTex or not ns.db or (ns.db.barIcon or "off") == "off" then
+		return
+	end
+	local tex = (mode == "melee") and self.meleeIconTex or self.rangedIconTex
+	if tex and self.iconTexPath ~= tex then
+		self.iconTexPath = tex
+		self.iconTex:SetTexture(tex)
+		self.iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 	end
 end
 
@@ -1495,10 +1518,10 @@ function bar:UpdateInfo(mode, demo)
 	end
 end
 
-function bar:UpdateAmmoSlot(demo)
+function bar:UpdateAmmoSlot(demo, barMode)
 	local db = ns.db
 	local mode = db.ammoDisplay
-	if mode == "off" then
+	if mode == "off" or (not demo and barMode == "melee") then
 		self.ammoIcon:Hide()
 		self.ammoText:Hide()
 		return
@@ -1514,7 +1537,7 @@ function bar:UpdateAmmoSlot(demo)
 		end
 	else
 		local ammo = ns.ammo
-		coloured = ammo.text
+		coloured = self.isClean and (ammo.shortText or ammo.text) or ammo.text
 		icon = ammo.icon
 	end
 
@@ -1783,9 +1806,10 @@ function bar:Update(now, dt)
 	self.drawZone = view.zoneFraction
 	self.everPainted = true
 
+	ApplyModeBarIcon(self, mode)
 	self:UpdateRangePart(now, demo, selfAlpha, dt)
 	self:UpdateInfo(mode, demo)
-	self:UpdateAmmoSlot(demo)
+	self:UpdateAmmoSlot(demo, mode)
 end
 
 function ns.BarOnUpdate(elapsed)
@@ -2040,7 +2064,7 @@ function ns.OnEvent(event, ...)
 		if slot == 18 or slot == 0 then
 			ns.RefreshPins()
 		end
-		if slot == 18 then
+		if slot == 18 or slot == 16 then
 			bar.iconTexPath = nil
 			ns.RefreshBarIcon()
 		end

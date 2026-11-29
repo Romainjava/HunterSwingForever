@@ -8,6 +8,7 @@ local ammo = {
 	kind = nil,
 	icon = nil,
 	text = nil,
+	shortText = nil,
 	raw = nil,
 	last = 0,
 }
@@ -160,7 +161,14 @@ function ns.UpdateAmmo(now)
 	ammo.capacity = QuiverCapacity(itemID)
 
 	local okTexture, texture = ns.SafeCall(_G.GetInventoryItemTexture, "player", 0)
-	ammo.icon = (okTexture and not ns.IsSecret(texture) and type(texture) == "string") and texture or nil
+	local validTex = okTexture and not ns.IsSecret(texture) and (type(texture) == "string" or type(texture) == "number")
+	if validTex then
+		ammo.icon = texture
+	elseif info and not ns.IsSecret(info.texture) and (type(info.texture) == "string" or type(info.texture) == "number") then
+		ammo.icon = info.texture
+	else
+		ammo.icon = nil
+	end
 
 	if count then
 		if (previous and count > previous) or count > ammo.peak then
@@ -180,7 +188,7 @@ function ns.UpdateAmmo(now)
 	ammo.percent = percent
 
 	local mode = ns.db.ammoDisplay
-	local raw, coloured
+	local raw, coloured, shortColoured
 	if mode == "percent" then
 		if percent then
 			raw = string.format("%d%%", percent)
@@ -193,6 +201,7 @@ function ns.UpdateAmmo(now)
 
 	if raw then
 		local colour = AmmoColour(percent)
+		shortColoured = "|c" .. colour .. raw .. "|r"
 		if not ammo.icon then
 			if ammo.kind == "arrow" then
 				raw = "Arrows " .. raw
@@ -207,4 +216,5 @@ function ns.UpdateAmmo(now)
 
 	ammo.raw = raw
 	ammo.text = coloured
+	ammo.shortText = shortColoured
 end
