@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.3 - 2026-12-04
+
+### Bugfix
+- Ammo capacity no longer falls back to the old bag inventory slots (`20..23`) when `ContainerIDToInventoryID` gives no answer; that bag is skipped instead of reading a wrong slot.
+
+### Français
+
+#### Corrections
+- La capacité de munitions ne retombe plus sur les anciens emplacements de sacs (`20..23`) quand `ContainerIDToInventoryID` ne répond pas ; le sac est ignoré au lieu de lire un mauvais emplacement.
+
 ## 1.1.2 - 2026-11-29
 
 ### Bugfix

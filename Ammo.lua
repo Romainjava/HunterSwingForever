@@ -87,11 +87,15 @@ local function BagInventorySlot(bag)
 			return slot
 		end
 	end
-	return 19 + bag
+	return nil
 end
 
 local function BagItemID(bag)
-	local ok, value = ns.SafeCall(_G.GetInventoryItemID, "player", BagInventorySlot(bag))
+	local slot = BagInventorySlot(bag)
+	if not slot then
+		return nil
+	end
+	local ok, value = ns.SafeCall(_G.GetInventoryItemID, "player", slot)
 	if not ok then
 		return nil
 	end
