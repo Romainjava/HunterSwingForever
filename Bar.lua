@@ -8,7 +8,6 @@ local bar = {
 	mode = "auto",
 	locked = true,
 	flashAlpha = 0,
-	fillKey = nil,
 	parts = {
 		timer = { alpha = 0, target = 0, arrived = true },
 		range = { alpha = 0, target = 0, arrived = true },
@@ -44,12 +43,12 @@ local function Tint(texture, r, g, b, a)
 	if type(texture.SetVertexColor) ~= "function" then
 		return
 	end
-	local key = string.format("%.3f %.3f %.3f %.3f", r or 1, g or 1, b or 1, a or 1)
-	if texture.hsfTint == key then
+	r, g, b, a = r or 1, g or 1, b or 1, a or 1
+	if texture.hsfR == r and texture.hsfG == g and texture.hsfB == b and texture.hsfA == a then
 		return
 	end
-	texture.hsfTint = key
-	texture:SetVertexColor(r or 1, g or 1, b or 1, a or 1)
+	texture.hsfR, texture.hsfG, texture.hsfB, texture.hsfA = r, g, b, a
+	texture:SetVertexColor(r, g, b, a)
 end
 
 local function SetText(fontString, text)
@@ -67,10 +66,10 @@ local function SetTextAlpha(fontString, alpha)
 end
 
 local function SetTextColour(fontString, r, g, b, a)
-	local key = string.format("%.3f %.3f %.3f %.3f", r, g, b, a or 1)
-	if fontString.hsfColour ~= key then
-		fontString.hsfColour = key
-		fontString:SetTextColor(r, g, b, a or 1)
+	a = a or 1
+	if fontString.hsfR ~= r or fontString.hsfG ~= g or fontString.hsfB ~= b or fontString.hsfA ~= a then
+		fontString.hsfR, fontString.hsfG, fontString.hsfB, fontString.hsfA = r, g, b, a
+		fontString:SetTextColor(r, g, b, a)
 	end
 end
 
@@ -529,12 +528,12 @@ function bar:SetLocked(locked)
 end
 
 function bar:ClearCache()
-	self.fillKey = nil
+	self.fillR, self.fillG, self.fillB, self.fillA = nil, nil, nil, nil
 	local list = { self.statusText, self.countdownText, self.infoText, self.ammoText, self.rangeText, self.rangeSubText }
 	for _, fontString in pairs(list) do
 		if fontString then
 			fontString.hsfText = nil
-			fontString.hsfColour = nil
+			fontString.hsfR, fontString.hsfG, fontString.hsfB, fontString.hsfA = nil, nil, nil, nil
 			fontString.hsfAlpha = nil
 		end
 	end
@@ -544,7 +543,7 @@ function bar:ClearCache()
 	self.rangeWidth = nil
 	self.sniperLit = nil
 	self.infoWidth = nil
-	self.zoneKey = nil
+	self.zonePixels = nil
 end
 
 local function LayoutSniperPips(self, style, boxH)
@@ -628,7 +627,7 @@ function bar:Layout()
 	self.vertical = vertical
 	self.layout = layout
 	self.rangeBelow = rangeBelow
-	self.fillKey = nil
+	self.fillR, self.fillG, self.fillB, self.fillA = nil, nil, nil, nil
 
 	local barShell = self.barShell
 	local iconFrame = self.iconFrame
@@ -708,7 +707,7 @@ function bar:Layout()
 	if type(statusBar.SetStatusBarTexture) == "function" then
 		pcall(statusBar.SetStatusBarTexture, statusBar, db.texture)
 	end
-	self.fillKey = nil
+	self.fillR, self.fillG, self.fillB, self.fillA = nil, nil, nil, nil
 
 	self.track:ClearAllPoints()
 	self.track:SetPoint("TOPLEFT", statusBar, "TOPLEFT", 0, 0)
@@ -1201,26 +1200,26 @@ end
 function bar:SetFill(r, g, b, a)
 	local statusBar = self.statusBar
 	local db = ns.db
-	local key = string.format("%.3f %.3f %.3f %.3f", r, g, b, a or 1)
-	if self.fillKey == key then
+	a = a or 1
+	if self.fillR == r and self.fillG == g and self.fillB == b and self.fillA == a then
 		return
 	end
-	self.fillKey = key
+	self.fillR, self.fillG, self.fillB, self.fillA = r, g, b, a
 
 	if type(statusBar.SetStatusBarColor) == "function" then
-		pcall(statusBar.SetStatusBarColor, statusBar, r, g, b, a or 1)
+		pcall(statusBar.SetStatusBarColor, statusBar, r, g, b, a)
 	end
 	if type(statusBar.SetGradient) == "function" then
 		local orientation = self.vertical and "VERTICAL" or "HORIZONTAL"
 		if db.gradient then
-			local dark = { r * 0.72, g * 0.72, b * 0.72, a or 1 }
-			local light = { r, g, b, a or 1 }
+			local dark = { r * 0.72, g * 0.72, b * 0.72, a }
+			local light = { r, g, b, a }
 			local ok = pcall(statusBar.SetGradient, statusBar, orientation, dark, light)
 			if ok then
 				return
 			end
 		else
-			pcall(statusBar.SetGradient, statusBar, orientation, { r, g, b, a or 1 }, { r, g, b, a or 1 })
+			pcall(statusBar.SetGradient, statusBar, orientation, { r, g, b, a }, { r, g, b, a })
 		end
 	end
 end
@@ -1230,9 +1229,10 @@ function bar:UpdateZone(fraction)
 	local thick = self.barThick or 0
 	local pixels = length * (fraction or 0)
 	local show = pixels >= 0.5 and (fraction or 0) > 0
-	local key = string.format("%s %.2f", tostring(show), pixels)
-	if self.zoneKey ~= key then
-		self.zoneKey = key
+	local zonePixels = math.floor(pixels * 100 + 0.5)
+	if self.zoneShow ~= show or self.zonePixels ~= zonePixels then
+		self.zoneShow = show
+		self.zonePixels = zonePixels
 		if show and self.vertical then
 			self.zone:SetWidth(thick)
 			self.zone:SetHeight(pixels)
@@ -1440,34 +1440,56 @@ function bar:BeginTransition(state)
 	}
 end
 
+local infoMode, infoDemo, infoShowSpeed, infoShowShots, infoMeleeSpeed, infoSpeed, infoShots, infoCycle
+local infoValue
+
 local function InfoText(mode, demo)
 	local db = ns.db
-	if mode == "melee" then
-		if db.showSpeed then
-			return string.format("%.2fs melee", ns.timing.meleeSpeed or 2)
-		end
-		return ""
+	local melee = mode == "melee"
+	local showSpeed = db.showSpeed and true or false
+	local showShots = (not melee and db.showShots) and true or false
+	local meleeSpeed = ns.timing.meleeSpeed
+	local speed = ns.timing.speed
+	local cycle = ns.T.DEMO_CYCLE
+	local shots
+	if showShots then
+		shots = demo and 4 or ns.ShotsToKill()
 	end
-	local parts = {}
-	if db.showSpeed then
-		if demo then
-			parts[#parts + 1] = string.format("%.2fs", ns.T.DEMO_CYCLE)
-		elseif ns.timing.speed then
-			parts[#parts + 1] = string.format("%.2fs", ns.timing.speed)
-		end
-	end
-	if db.showShots then
-		local shots
-		if demo then
-			shots = 4
+
+	if infoMode ~= mode
+		or infoDemo ~= demo
+		or infoShowSpeed ~= showSpeed
+		or infoShowShots ~= showShots
+		or infoMeleeSpeed ~= meleeSpeed
+		or infoSpeed ~= speed
+		or infoShots ~= shots
+		or infoCycle ~= cycle then
+		infoMode, infoDemo, infoShowSpeed, infoShowShots = mode, demo, showSpeed, showShots
+		infoMeleeSpeed, infoSpeed, infoShots, infoCycle = meleeSpeed, speed, shots, cycle
+		local text
+		if melee then
+			if showSpeed then
+				text = string.format("%.2fs melee", meleeSpeed or 2)
+			else
+				text = ""
+			end
 		else
-			shots = ns.ShotsToKill()
+			local parts = {}
+			if showSpeed then
+				if demo then
+					parts[#parts + 1] = string.format("%.2fs", cycle)
+				elseif speed then
+					parts[#parts + 1] = string.format("%.2fs", speed)
+				end
+			end
+			if showShots and shots then
+				parts[#parts + 1] = (shots == 1) and "~1 shot" or string.format("~%d shots", shots)
+			end
+			text = table.concat(parts, "   ")
 		end
-		if shots then
-			parts[#parts + 1] = (shots == 1) and "~1 shot" or string.format("~%d shots", shots)
-		end
+		infoValue = text
 	end
-	return table.concat(parts, "   ")
+	return infoValue
 end
 
 function bar:UpdateInfo(mode, demo)
@@ -1542,7 +1564,10 @@ function bar:UpdateAmmoSlot(demo, barMode)
 	end
 
 	if icon then
-		self.ammoIcon:SetTexture(icon)
+		if self.ammoIcon.hsfTex ~= icon then
+			self.ammoIcon.hsfTex = icon
+			self.ammoIcon:SetTexture(icon)
+		end
 		self.ammoIcon:Show()
 	else
 		self.ammoIcon:Hide()
@@ -1949,12 +1974,14 @@ function ns.OnEvent(event, ...)
 		ns.RequestDistanceItems()
 		ns.RefreshBarIcon()
 		ns.SyncAutoMelee()
+		ns.MarkAmmoDirty()
 		ns.UpdateAmmo(now)
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		ns.isHunter = IsHunter()
 		ns.ResetMovement(now)
 		ns.RefreshBarIcon()
 		ns.SyncAutoMelee()
+		ns.MarkAmmoDirty()
 		ns.UpdateAmmo(now)
 		ns.SetupPins()
 		ns.RefreshPins()
@@ -2058,6 +2085,7 @@ function ns.OnEvent(event, ...)
 		end
 	elseif event == "BAG_UPDATE_DELAYED" then
 		ns.ammo.last = 0
+		ns.MarkAmmoDirty()
 		ns.UpdateAmmo(now)
 	elseif event == "PLAYER_EQUIPMENT_CHANGED" then
 		local slot = ...
@@ -2069,6 +2097,7 @@ function ns.OnEvent(event, ...)
 			ns.RefreshBarIcon()
 		end
 		ns.ammo.last = 0
+		ns.MarkAmmoDirty()
 		ns.UpdateAmmo(now)
 	elseif event == "ZONE_CHANGED_NEW_AREA" then
 		ns.RefreshPins()

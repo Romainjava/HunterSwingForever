@@ -136,30 +136,35 @@ end
 local function IsAmmoBag(bag, kind)
 	local bagType = BagFamilyType(bag)
 	if bagType ~= nil then
-		return MatchesAmmoKind(kind, bagType == 1, bagType == 2)
+		return MatchesAmmoKind(kind, bagType == 1, bagType == 2), true
 	end
 	local itemID = BagItemID(bag)
 	if not itemID then
-		return false
+		return false, true
 	end
 	local info = ItemInfo(itemID)
 	if not info then
-		return false
+		return false, false
 	end
 	if info.classID == 11 then
 		if info.subclassID == 2 or info.subclassID == 3 then
-			return MatchesAmmoKind(kind, info.subclassID == 2, info.subclassID == 3)
+			return MatchesAmmoKind(kind, info.subclassID == 2, info.subclassID == 3), true
 		end
-		return true
+		return true, true
 	end
-	return info.itemType == "Quiver"
+	return info.itemType == "Quiver", true
 end
 
 local function QuiverCapacity(ammoID, kind)
 	local stack = StackSize(ammoID)
 	local slots = 0
+	local known = true
 	for bag = 1, 4 do
-		if IsAmmoBag(bag, kind) then
+		local isAmmo, complete = IsAmmoBag(bag, kind)
+		if not complete then
+			known = false
+		end
+		if isAmmo then
 			local count = ContainerSlots(bag)
 			if count and count > 0 then
 				slots = slots + count
@@ -167,9 +172,9 @@ local function QuiverCapacity(ammoID, kind)
 		end
 	end
 	if slots > 0 then
-		return slots * stack
+		return slots * stack, known
 	end
-	return nil
+	return nil, known
 end
 
 local function EquippedAmmo()
@@ -197,6 +202,12 @@ function ns.EquippedAmmoKind()
 	return AmmoKind(info)
 end
 
+local capacityDirty = true
+
+function ns.MarkAmmoDirty()
+	capacityDirty = true
+end
+
 function ns.UpdateAmmo(now)
 	if not ns.db then
 		return
@@ -212,8 +223,15 @@ function ns.UpdateAmmo(now)
 	ammo.count = count
 
 	local itemID, info = EquippedAmmo()
-	ammo.kind = AmmoKind(info)
-	ammo.capacity = QuiverCapacity(itemID, ammo.kind)
+	local kind = AmmoKind(info)
+	local changed = ammo.itemID ~= itemID or ammo.kind ~= kind
+	ammo.itemID = itemID
+	ammo.kind = kind
+	if capacityDirty or changed then
+		local capacity, known = QuiverCapacity(itemID, kind)
+		ammo.capacity = capacity
+		capacityDirty = not known or (itemID ~= nil and info == nil)
+	end
 
 	local okTexture, texture = ns.SafeCall(_G.GetInventoryItemTexture, "player", 0)
 	local validTex = okTexture and not ns.IsSecret(texture) and (type(texture) == "string" or type(texture) == "number")

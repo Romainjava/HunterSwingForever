@@ -1282,6 +1282,143 @@ local function HideMinimapPins()
 	mini.lastCont = nil
 end
 
+local function MinimapPass()
+	local playerContinent, playerNorth, playerWest = PlayerWorld()
+	if not playerContinent or not playerNorth or not playerWest then
+		HideMinimapPins()
+		return
+	end
+
+	local radius = MinimapViewRadius()
+	if not radius or radius <= 0 then
+		HideMinimapPins()
+		return
+	end
+
+	local width = ns.PlainNumber(Minimap:GetWidth())
+	local height = ns.PlainNumber(Minimap:GetHeight())
+	if not width or not height or width <= 0 or height <= 0 then
+		HideMinimapPins()
+		return
+	end
+
+	local facing = 0
+	local rotate = GetCVar and GetCVar("rotateMinimap")
+	if not ns.IsSecret(rotate) and rotate == "1" then
+		local okFacing, value = ns.SafeCall(_G.GetPlayerFacing)
+		local plain = okFacing and ns.PlainNumber(value) or nil
+		if plain then
+			facing = plain
+		end
+	end
+
+	local visibleVendors, wanted, filterKey = VisibleVendorsCached()
+	if not ns.minimapDirty
+		and mini.lastCont == playerContinent
+		and mini.lastRadius == radius
+		and mini.lastW == width
+		and mini.lastH == height
+		and mini.lastKey == filterKey
+		and mini.lastNorth and math.abs(mini.lastNorth - playerNorth) < 0.5
+		and mini.lastWest and math.abs(mini.lastWest - playerWest) < 0.5
+		and mini.lastFacing and math.abs(mini.lastFacing - facing) < 0.01 then
+		return
+	end
+	ns.minimapDirty = false
+	mini.lastCont = playerContinent
+	mini.lastNorth = playerNorth
+	mini.lastWest = playerWest
+	mini.lastRadius = radius
+	mini.lastFacing = facing
+	mini.lastW = width
+	mini.lastH = height
+	mini.lastKey = filterKey
+
+	local c = math.cos(facing)
+	local s = math.sin(facing)
+
+	local size = 14
+	local limitX = width / 2 - size / 2 - 2
+	local limitY = height / 2 - size / 2 - 2
+	local square = GetMinimapShape and GetMinimapShape() == "SQUARE"
+
+	local candidates = {}
+	for _, vendor in ipairs(visibleVendors) do
+		local continent, vendorNorth, vendorWest = VendorWorldPos(vendor)
+		if continent and vendorNorth and vendorWest and continent == playerContinent then
+			local east = playerWest - vendorWest
+			local south = playerNorth - vendorNorth
+			local rx = east * c - south * s
+			local ry = east * s + south * c
+			local x = rx / radius * (width / 2)
+			local y = -ry / radius * (height / 2)
+			local visible
+			if limitX > 0 and limitY > 0 then
+				if square then
+					visible = math.abs(x) <= limitX and math.abs(y) <= limitY
+				else
+					visible = (x / limitX) * (x / limitX) + (y / limitY) * (y / limitY) <= 1
+				end
+			end
+			if visible then
+				candidates[#candidates + 1] = { vendor = vendor, faction = vendor.faction, x = x, y = y }
+			end
+		end
+	end
+
+	local groups = {}
+	for _, candidate in ipairs(candidates) do
+		local merged = false
+		for _, group in ipairs(groups) do
+			if group.faction == candidate.faction then
+				local dx = group.x - candidate.x
+				local dy = group.y - candidate.y
+				if dx * dx + dy * dy <= 12.6 * 12.6 then
+					local count = group.count
+					group.x = (group.x * count + candidate.x) / (count + 1)
+					group.y = (group.y * count + candidate.y) / (count + 1)
+					group.count = count + 1
+					group.vendors[#group.vendors + 1] = candidate.vendor
+					merged = true
+					break
+				end
+			end
+		end
+		if not merged then
+			groups[#groups + 1] = {
+				x = candidate.x,
+				y = candidate.y,
+				faction = candidate.faction,
+				kind = VendorIconKind(candidate.vendor, wanted),
+				count = 1,
+				vendors = { candidate.vendor },
+			}
+		end
+	end
+
+	for index, group in ipairs(groups) do
+		local pin = mini.pins[index]
+		if not pin then
+			pin = NewMinimapPin()
+			mini.pins[index] = pin
+		end
+		pin.vendors = group.vendors
+		pin.faction = group.faction
+		pin.kind = group.kind
+		pin.small = false
+		pin.homeMap = nil
+		pin.pinSize = 14
+		pin.isMinimap = true
+		ns.RenderPin(pin)
+		pin:ClearAllPoints()
+		pin:SetPoint("CENTER", Minimap, "CENTER", group.x, group.y)
+		pin:Show()
+	end
+	for index = #groups + 1, #mini.pins do
+		mini.pins[index]:Hide()
+	end
+end
+
 function ns.UpdateMinimapPins(elapsed)
 	mini.acc = mini.acc + (elapsed or 0)
 	if mini.acc < 0.1 then
@@ -1302,142 +1439,7 @@ function ns.UpdateMinimapPins(elapsed)
 		return
 	end
 
-	local okRun, runError = pcall(function()
-		local playerContinent, playerNorth, playerWest = PlayerWorld()
-		if not playerContinent or not playerNorth or not playerWest then
-			HideMinimapPins()
-			return
-		end
-
-		local radius = MinimapViewRadius()
-		if not radius or radius <= 0 then
-			HideMinimapPins()
-			return
-		end
-
-		local width = ns.PlainNumber(Minimap:GetWidth())
-		local height = ns.PlainNumber(Minimap:GetHeight())
-		if not width or not height or width <= 0 or height <= 0 then
-			HideMinimapPins()
-			return
-		end
-
-		local facing = 0
-		local rotate = GetCVar and GetCVar("rotateMinimap")
-		if not ns.IsSecret(rotate) and rotate == "1" then
-			local okFacing, value = ns.SafeCall(_G.GetPlayerFacing)
-			local plain = okFacing and ns.PlainNumber(value) or nil
-			if plain then
-				facing = plain
-			end
-		end
-
-		local visibleVendors, wanted, filterKey = VisibleVendorsCached()
-		if not ns.minimapDirty
-			and mini.lastCont == playerContinent
-			and mini.lastRadius == radius
-			and mini.lastW == width
-			and mini.lastH == height
-			and mini.lastKey == filterKey
-			and mini.lastNorth and math.abs(mini.lastNorth - playerNorth) < 0.5
-			and mini.lastWest and math.abs(mini.lastWest - playerWest) < 0.5
-			and mini.lastFacing and math.abs(mini.lastFacing - facing) < 0.01 then
-			return
-		end
-		ns.minimapDirty = false
-		mini.lastCont = playerContinent
-		mini.lastNorth = playerNorth
-		mini.lastWest = playerWest
-		mini.lastRadius = radius
-		mini.lastFacing = facing
-		mini.lastW = width
-		mini.lastH = height
-		mini.lastKey = filterKey
-
-		local c = math.cos(facing)
-		local s = math.sin(facing)
-
-		local size = 14
-		local limitX = width / 2 - size / 2 - 2
-		local limitY = height / 2 - size / 2 - 2
-		local square = GetMinimapShape and GetMinimapShape() == "SQUARE"
-
-		local candidates = {}
-		for _, vendor in ipairs(visibleVendors) do
-			local continent, vendorNorth, vendorWest = VendorWorldPos(vendor)
-			if continent and vendorNorth and vendorWest and continent == playerContinent then
-				local east = playerWest - vendorWest
-				local south = playerNorth - vendorNorth
-				local rx = east * c - south * s
-				local ry = east * s + south * c
-				local x = rx / radius * (width / 2)
-				local y = -ry / radius * (height / 2)
-				local visible
-				if limitX > 0 and limitY > 0 then
-					if square then
-						visible = math.abs(x) <= limitX and math.abs(y) <= limitY
-					else
-						visible = (x / limitX) * (x / limitX) + (y / limitY) * (y / limitY) <= 1
-					end
-				end
-				if visible then
-					candidates[#candidates + 1] = { vendor = vendor, faction = vendor.faction, x = x, y = y }
-				end
-			end
-		end
-
-		local groups = {}
-		for _, candidate in ipairs(candidates) do
-			local merged = false
-			for _, group in ipairs(groups) do
-				if group.faction == candidate.faction then
-					local dx = group.x - candidate.x
-					local dy = group.y - candidate.y
-					if dx * dx + dy * dy <= 12.6 * 12.6 then
-						local count = group.count
-						group.x = (group.x * count + candidate.x) / (count + 1)
-						group.y = (group.y * count + candidate.y) / (count + 1)
-						group.count = count + 1
-						group.vendors[#group.vendors + 1] = candidate.vendor
-						merged = true
-						break
-					end
-				end
-			end
-			if not merged then
-				groups[#groups + 1] = {
-					x = candidate.x,
-					y = candidate.y,
-					faction = candidate.faction,
-					kind = VendorIconKind(candidate.vendor, wanted),
-					count = 1,
-					vendors = { candidate.vendor },
-				}
-			end
-		end
-
-		for index, group in ipairs(groups) do
-			local pin = mini.pins[index]
-			if not pin then
-				pin = NewMinimapPin()
-				mini.pins[index] = pin
-			end
-			pin.vendors = group.vendors
-			pin.faction = group.faction
-			pin.kind = group.kind
-			pin.small = false
-			pin.homeMap = nil
-			pin.pinSize = 14
-			pin.isMinimap = true
-			ns.RenderPin(pin)
-			pin:ClearAllPoints()
-			pin:SetPoint("CENTER", Minimap, "CENTER", group.x, group.y)
-			pin:Show()
-		end
-		for index = #groups + 1, #mini.pins do
-			mini.pins[index]:Hide()
-		end
-	end)
+	local okRun, runError = pcall(MinimapPass)
 
 	if not okRun then
 		HideMinimapPins()
