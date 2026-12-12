@@ -224,6 +224,10 @@ function ns.UpdateAmmo(now)
 
 	local itemID, info = EquippedAmmo()
 	local kind = AmmoKind(info)
+	-- A temporary unavailable ID is not a switch to a new ammunition stack.
+	if itemID and ammo.peakItemID ~= itemID then
+		ammo.peakItemID, ammo.peak = itemID, 0
+	end
 	local changed = ammo.itemID ~= itemID or ammo.kind ~= kind
 	ammo.itemID = itemID
 	ammo.kind = kind

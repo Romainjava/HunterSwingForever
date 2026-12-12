@@ -17,6 +17,8 @@ local DEFAULTS = {
 	texture = "Interface\\Buttons\\WHITE8X8",
 	gradient = true,
 	opacity = 100,
+	idleOpacity = 40,
+	barShow = "active",
 	windowExtra = 0,
 	addPing = true,
 	showStatus = true,
@@ -27,6 +29,23 @@ local DEFAULTS = {
 	showBorder = true,
 	showShots = true,
 	showMelee = true,
+	meleeBar = "stack",
+	meleeBarPosition = "below",
+	meleeBarShow = "swing",
+	meleeBarHeight = 14,
+	meleeBarWidth = 0,
+	meleeBarCountdown = true,
+	meleeBarIcon = true,
+	meleeBarOffHand = true,
+	meleeBarRaptor = true,
+	meleeBarDim = true,
+	meleeBarGlow = true,
+	meleeGlowStyle = "sunpulse",
+	meleeGlowDuration = 1,
+	borderStyle = "fine",
+	borderSize = 0,
+	shadowOffset = 0,
+	meleeBarOffered = false,
 	showStandBar = true,
 	ammoDisplay = "percent",
 	rangeEnabled = true,
@@ -58,8 +77,11 @@ local DEFAULTS = {
 		track = { 0.07, 0.07, 0.08, 0.88 },
 		text = { 0.95, 0.95, 0.95, 1 },
 		melee = { 1.00, 0.78, 0.30, 1 },
+		raptor = { 1.00, 0.54, 0.24, 1 },
+		offhand = { 0.85, 0.70, 0.35, 1 },
+		meleeReady = { 1.00, 0.83, 0.35, 1 },
 	},
-	configVersion = 7,
+	configVersion = 10,
 	calib = { stand = {}, early = {}, missed = {} },
 	shotLog = {},
 	recording = false,
@@ -177,7 +199,123 @@ ns.FONTS = {
 	{ label = "Titillium Web", value = ns.fontDir .. "TitilliumWeb-Bold.ttf" },
 }
 
-ns.FALLBACK_FONT = ns.FONTS[1].value
+ns.FALLBACK_FONT = type(STANDARD_TEXT_FONT) == "string" and STANDARD_TEXT_FONT ~= ""
+	and STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+
+-- ===== Fonts offered in the options: ours, then any font another addon
+-- registered in LibSharedMedia. We never embed LibSharedMedia: its list is only
+-- read when something else already loaded it, and the entry disappears with it.
+local fontChoices, fontChoicesDirty = nil, true
+local watchedMedia
+local fontProbe
+local verifiedFonts = {}
+
+local function FontKey(path)
+	return (path:gsub("/", "\\"):lower())
+end
+
+local function CanLoadFont(path)
+	local key = FontKey(path)
+	if verifiedFonts[key] or type(CreateFont) ~= "function" then
+		return true
+	end
+	fontProbe = fontProbe or _G.HunterSwingForeverFontProbe or CreateFont("HunterSwingForeverFontProbe")
+	local ok, loaded = pcall(fontProbe.SetFont, fontProbe, path, 12, "")
+	if not ok or loaded == false then
+		return false
+	end
+	if loaded ~= true then
+		local current = fontProbe:GetFont()
+		if type(current) ~= "string" or FontKey(current) ~= key then
+			return false
+		end
+	end
+	verifiedFonts[key] = true
+	return true
+end
+
+-- LibSharedMedia fires ("LibSharedMedia_Registered", mediatype, key).
+local function OnSharedMediaRegistered(_, mediatype, name)
+	if mediatype ~= "font" then
+		return
+	end
+	fontChoicesDirty = true
+	if watchedMedia and ns.db and type(ns.db.font) == "string" and ns.RefreshBarFont then
+		local ok, path = pcall(watchedMedia.Fetch, watchedMedia, "font", name, true)
+		if ok and type(path) == "string" and FontKey(path) == FontKey(ns.db.font) then
+			ns.RefreshBarFont()
+		end
+	end
+	if type(ns.OnFontListChanged) == "function" then
+		pcall(ns.OnFontListChanged)
+	end
+end
+
+local function SharedMedia()
+	local stub = rawget(_G, "LibStub")
+	if type(stub) ~= "function" and type(stub) ~= "table" then
+		return nil
+	end
+	local ok, lib = pcall(stub, "LibSharedMedia-3.0", true)
+	if not ok or type(lib) ~= "table" or type(lib.List) ~= "function" or type(lib.Fetch) ~= "function" then
+		return nil
+	end
+	if not watchedMedia and type(lib.RegisterCallback) == "function" then
+		-- Another addon may load the library after us, hence the retry at login.
+		if pcall(lib.RegisterCallback, ns, "LibSharedMedia_Registered", OnSharedMediaRegistered) then
+			watchedMedia = lib
+		end
+	end
+	return lib
+end
+
+-- Cached: the list is rebuilt only when LibSharedMedia registers a new font.
+function ns.FontChoices()
+	if fontChoices and not fontChoicesDirty then
+		return fontChoices
+	end
+	fontChoicesDirty = false
+	local list, seen = {}, {}
+	for _, entry in ipairs(ns.FONTS) do
+		local key = FontKey(entry.value)
+		if not seen[key] and CanLoadFont(entry.value) then
+			seen[key] = true
+			list[#list + 1] = { label = entry.label, value = entry.value }
+		end
+	end
+	local lib = SharedMedia()
+	if lib then
+		local ok, fonts = pcall(lib.List, lib, "font")
+		if ok and type(fonts) == "table" then
+			local extra = {}
+			for _, name in ipairs(fonts) do
+				local found, path = pcall(lib.Fetch, lib, "font", name, true)
+				if found and type(name) == "string" and name ~= "" and type(path) == "string" and path ~= "" then
+					path = path:gsub("/", "\\")
+					local key = FontKey(path)
+					if not seen[key] and CanLoadFont(path) then
+						seen[key] = true
+						extra[#extra + 1] = { label = name, value = path }
+					end
+				end
+			end
+			table.sort(extra, function(a, b)
+				return a.label:lower() < b.label:lower()
+			end)
+			for index = 1, #extra do
+				list[#list + 1] = extra[index]
+			end
+		end
+	end
+	fontChoices = list
+	return list
+end
+
+-- Called at login: the library may have been loaded after this file ran.
+function ns.RefreshFontList()
+	fontChoicesDirty = true
+	return ns.FontChoices()
+end
 
 ns.OUTLINES = {
 	{ label = "Shadow", value = "" },
@@ -242,6 +380,54 @@ ns.VENDOR_AMMO_MODES = {
 	{ label = "Bullets only", value = "bullet" },
 }
 
+ns.MELEE_BAR_MODES = {
+	{ label = "One bar", value = "off" },
+	{ label = "Two bars", value = "stack" },
+}
+
+ns.MELEE_BAR_POSITIONS = {
+	{ label = "Below the Auto Shot bar", value = "below" },
+	{ label = "Above the Auto Shot bar", value = "above" },
+}
+
+ns.MELEE_BAR_SHOW = {
+	{ label = "While I swing", value = "swing" },
+	{ label = "While I swing, then MELEE READY", value = "ready" },
+	{ label = "In melee range, in combat", value = "range" },
+	{ label = "Always in combat", value = "combat" },
+	{ label = "Always", value = "always" },
+}
+
+function ns.UsesMeleeReadyText()
+	local db = ns.db
+	return db and (db.meleeBar == "off" or (db.meleeBar == "stack" and db.meleeBarShow == "ready"))
+end
+
+ns.MELEE_GLOW_STYLES = {
+	{ label = "Double pulse", value = "sunpulse" },
+	{ label = "Letter glow", value = "letterglow" },
+	{ label = "Text aura", value = "textaura" },
+	{ label = "Soul Burst", value = "soulburst" },
+	{ label = "Arcane Reveal", value = "arcanereveal" },
+	{ label = "Impact", value = "impact" },
+	{ label = "Twin Blades", value = "twinblades" },
+	{ label = "Ascension", value = "ascension" },
+	{ label = "Celestial", value = "celestial" },
+}
+
+ns.BAR_SHOW = {
+	{ label = "While shooting", value = "active" },
+	{ label = "Always in combat", value = "combat" },
+	{ label = "Always", value = "always" },
+}
+
+ns.BORDER_STYLES = {
+	{ label = "Fine", value = "fine" },
+	{ label = "Black outline", value = "outline" },
+	{ label = "Outline + hard shadow", value = "shadow" },
+	{ label = "Separate blocks", value = "blocks" },
+}
+
 function ns.ChoiceLabel(list, value)
 	for _, entry in ipairs(list) do
 		if entry.value == value then
@@ -274,6 +460,13 @@ function ns.FontPath(value)
 	for _, entry in ipairs(ns.FONTS) do
 		if entry.value == value then
 			return entry.value
+		end
+	end
+	-- A font from LibSharedMedia: any other addon's Media folder, by shape only.
+	if type(value) == "string" then
+		local lower = value:lower()
+		if (lower:find("^fonts\\") or lower:find("^interface\\")) and (lower:find("%.ttf$") or lower:find("%.otf$")) then
+			return value
 		end
 	end
 	return ns.FALLBACK_FONT
@@ -342,13 +535,450 @@ function ns.ResetMedian()
 	ns.medianCache = { count = -1, newest = nil, value = nil }
 end
 
+-- ===== Configs: two switchable setups, one stored copy each =====
+-- The live flat ns.db always holds the active config; every reader keeps reading
+-- ns.db.<key>. A config stores the user settings only: learned timings, logs,
+-- one-time flags and the profile storage itself stay shared between the two.
+
+ns.PROFILE_COUNT = 2
+local PROFILE_NAME_MAX = 24
+
+local function DefaultProfileName(index)
+	return "Config " .. tostring(index)
+end
+ns.DefaultProfileName = DefaultProfileName
+
+ns.PROFILE_KEYS = {
+	-- bar and font
+	"width", "barHeight", "fontSize", "smallFontSize", "font", "outline",
+	"layout", "barIcon", "texture", "gradient", "opacity", "barShow", "idleOpacity",
+	"borderStyle", "borderSize", "shadowOffset",
+	"showStatus", "showCountdown", "showSpeed", "showSpark", "showFlash",
+	"showBorder", "showShots", "showStandBar", "showMelee",
+	-- melee bar
+	"meleeBar", "meleeBarPosition", "meleeBarShow", "meleeBarHeight",
+	"meleeBarWidth", "meleeBarCountdown", "meleeBarIcon", "meleeBarOffHand",
+	"meleeBarRaptor", "meleeBarDim", "meleeBarGlow", "meleeGlowStyle",
+	"meleeGlowDuration",
+	-- ammo
+	"ammoDisplay",
+	-- range check
+	"rangeEnabled", "rangeStyle", "rangeText", "rangeCombatOnly", "rangeWhenIdle",
+	"rangePosition", "rangeDistance", "rangeSniperPips", "rangeAutoMeleeStop",
+	-- ammo vendors
+	"vendorPins", "vendorMinimap", "vendorContinent", "vendorNeutral",
+	"vendorOtherFaction", "vendorAmmo",
+	-- timing options
+	"windowExtra", "addPing", "retryModel", "meleeResetsRanged", "hasteWindup",
+	"feignResetsRanged",
+	-- colours and positions (tables: always deep copied)
+	"colors", "point", "rangePoint",
+}
+
+-- What a shared config string may carry: the two positions are screen-specific,
+-- so an imported config never moves the bar of the machine receiving it.
+ns.EXPORT_KEYS = {}
+for _, key in ipairs(ns.PROFILE_KEYS) do
+	if key ~= "point" and key ~= "rangePoint" then
+		ns.EXPORT_KEYS[#ns.EXPORT_KEYS + 1] = key
+	end
+end
+
+local function CleanProfileName(value, index)
+	local text = type(value) == "string" and value or ""
+	-- Chat colour escapes would leak into chat and into the config buttons.
+	text = text:gsub("|c%x+", "")
+	text = text:gsub("|r", "")
+	text = text:gsub("|", "")
+	text = text:gsub("^%s+", "")
+	text = text:gsub("%s+$", "")
+	if #text > PROFILE_NAME_MAX then
+		text = text:sub(1, PROFILE_NAME_MAX)
+		text = text:gsub("%s+$", "")
+	end
+	if text == "" then
+		return DefaultProfileName(index)
+	end
+	return text
+end
+ns.CleanProfileName = CleanProfileName
+
+local function IsProfileIndex(index)
+	return index == 1 or index == 2
+end
+
+function ns.ActiveProfile()
+	local index = ns.db and tonumber(ns.db.activeProfile)
+	if not IsProfileIndex(index) then
+		index = 1
+	end
+	return index
+end
+
+function ns.ProfileName(index)
+	index = tonumber(index)
+	if not IsProfileIndex(index) then
+		return DefaultProfileName(index or 1)
+	end
+	local db = ns.db
+	local entry = db and type(db.profiles) == "table" and db.profiles[index]
+	if type(entry) == "table" and type(entry.name) == "string" and entry.name ~= "" then
+		return entry.name
+	end
+	return DefaultProfileName(index)
+end
+
+local function SettingsFrom(source)
+	local settings = {}
+	for _, key in ipairs(ns.PROFILE_KEYS) do
+		local value = source and source[key]
+		if value ~= nil then
+			settings[key] = Copy(value)
+		elseif DEFAULTS[key] ~= nil then
+			settings[key] = Copy(DEFAULTS[key])
+		end
+	end
+	return settings
+end
+
+local function NewProfileEntry(index, source)
+	return {
+		name = DefaultProfileName(index),
+		settings = SettingsFrom(source),
+	}
+end
+
+function ns.SnapshotProfile(index)
+	index = tonumber(index)
+	local db = ns.db
+	if not IsProfileIndex(index) or not db or type(db.profiles) ~= "table" then
+		return
+	end
+	local entry = db.profiles[index]
+	if type(entry) ~= "table" then
+		return
+	end
+	entry.settings = SettingsFrom(db)
+end
+
+-- Creates or repairs the storage. Idempotent: a fresh db copies the live setup
+-- into both configs so nothing visible changes; a missing key falls back to the
+-- live value (active config) or to DEFAULTS (the other one).
+function ns.EnsureProfiles()
+	local db = ns.db
+	if not db then
+		return nil
+	end
+	local created = type(db.profiles) ~= "table"
+	local profiles = db.profiles
+	if created then
+		profiles = {}
+		db.profiles = profiles
+	end
+	if not created and type(profiles[1]) ~= "table" and type(profiles[2]) ~= "table" then
+		created = true
+	end
+	local active = tonumber(db.activeProfile)
+	if not IsProfileIndex(active) then
+		active = 1
+	end
+	db.activeProfile = active
+
+	for index = 1, ns.PROFILE_COUNT do
+		local entry = profiles[index]
+		if type(entry) ~= "table" then
+			profiles[index] = NewProfileEntry(index, created and db or (index == active and db or nil))
+		else
+			if type(entry.settings) ~= "table" then
+				entry.settings = SettingsFrom(index == active and db or nil)
+			end
+			entry.name = CleanProfileName(entry.name, index)
+			local settings = entry.settings
+			for _, key in ipairs(ns.PROFILE_KEYS) do
+				local preset = DEFAULTS[key]
+				-- A missing position means centred, not an incomplete profile.
+				-- Never copy a live drag into the saved config while repairing it.
+				if settings[key] == nil and preset ~= nil then
+					local value
+					if index == active then value = db[key] end
+					if value ~= nil then
+						settings[key] = Copy(value)
+					elseif preset ~= nil then
+						settings[key] = Copy(preset)
+					end
+				elseif type(preset) == "table" and type(settings[key]) == "table" then
+					-- A config made before a new colour or setting existed gains it.
+					Merge(settings[key], preset)
+				end
+			end
+		end
+	end
+	return profiles
+end
+
+local function ApplySettings(settings)
+	local db = ns.db
+	for _, key in ipairs(ns.PROFILE_KEYS) do
+		local value = settings[key]
+		if value ~= nil then
+			db[key] = Copy(value)
+		elseif DEFAULTS[key] ~= nil then
+			db[key] = Copy(DEFAULTS[key])
+		else
+			db[key] = nil
+		end
+	end
+end
+
+function ns.LoadActiveProfile()
+	local db = ns.db
+	if not db or type(db.profiles) ~= "table" then
+		return false
+	end
+	local entry = db.profiles[ns.ActiveProfile()]
+	if type(entry) ~= "table" or type(entry.settings) ~= "table" then
+		return false
+	end
+	ApplySettings(entry.settings)
+	return true
+end
+
+local function RequestProfileRefresh()
+	if type(ns.ApplyPosition) == "function" then
+		ns.ApplyPosition()
+	end
+	if type(ns.OnSettingChanged) == "function" then
+		ns.OnSettingChanged()
+	end
+	if type(ns.OnProfileChanged) == "function" then
+		ns.OnProfileChanged()
+	end
+end
+
+local function ValuesEqual(a, b)
+	if a == b then
+		return true
+	end
+	if type(a) == "number" and type(b) == "number" then
+		return math.abs(a - b) < 0.002
+	end
+	if type(a) ~= "table" or type(b) ~= "table" then
+		return false
+	end
+	for key, value in pairs(a) do
+		if not ValuesEqual(value, b[key]) then
+			return false
+		end
+	end
+	for key in pairs(b) do
+		if a[key] == nil then
+			return false
+		end
+	end
+	return true
+end
+
+function ns.HasUnsavedChanges()
+	local db = ns.db
+	if not db or type(db.profiles) ~= "table" then
+		return false
+	end
+	local entry = db.profiles[ns.ActiveProfile()]
+	if type(entry) ~= "table" or type(entry.settings) ~= "table" then
+		return false
+	end
+	local saved = entry.settings
+	for _, key in ipairs(ns.PROFILE_KEYS) do
+		if not ValuesEqual(db[key], saved[key]) then
+			return true
+		end
+	end
+	return false
+end
+
+function ns.SaveActiveProfile()
+	if not ns.db then
+		return false
+	end
+	ns.EnsureProfiles()
+	ns.SnapshotProfile(ns.ActiveProfile())
+	if type(ns.OnProfileChanged) == "function" then
+		ns.OnProfileChanged()
+	end
+	return true
+end
+
+function ns.RevertActiveProfile()
+	if not ns.db then
+		return false
+	end
+	if not ns.LoadActiveProfile() then
+		return false
+	end
+	RequestProfileRefresh()
+	return true
+end
+
+-- Switches to another saved config. Only saves the leaving config when
+-- `saveCurrent` is true; otherwise unsaved edits on the old config are dropped.
+function ns.SwitchProfile(index, saveCurrent)
+	index = tonumber(index)
+	if not IsProfileIndex(index) or not ns.db then
+		return false
+	end
+	local profiles = ns.EnsureProfiles()
+	if not profiles then
+		return false
+	end
+	local current = ns.ActiveProfile()
+	-- A missing decision is never equivalent to choosing "Don't save".
+	if saveCurrent == nil and ns.HasUnsavedChanges() then
+		return false
+	end
+	if index == current then
+		if saveCurrent then
+			ns.SnapshotProfile(current)
+		end
+		return false
+	end
+	if saveCurrent then
+		ns.SnapshotProfile(current)
+	end
+	local target = profiles[index]
+	if type(target) ~= "table" or type(target.settings) ~= "table" then
+		return false
+	end
+	ns.db.activeProfile = index
+	ApplySettings(target.settings)
+	RequestProfileRefresh()
+	return true
+end
+
+-- Imported settings: a config gets the given keys, keeps its own name and its
+-- own two positions (they belong to the screen the player is on).
+function ns.ImportProfileSettings(index, settings)
+	index = tonumber(index)
+	if not IsProfileIndex(index) or type(settings) ~= "table" or not ns.db then
+		return false
+	end
+	local profiles = ns.EnsureProfiles()
+	if not profiles then
+		return false
+	end
+	local entry = profiles[index]
+	if type(entry) ~= "table" then
+		return false
+	end
+	local active = ns.ActiveProfile()
+	if type(entry.settings) ~= "table" then
+		entry.settings = {}
+	end
+	local keptPoint = Copy(entry.settings.point)
+	local keptRangePoint = Copy(entry.settings.rangePoint)
+	entry.settings = SettingsFrom(settings)
+	if keptPoint ~= nil then
+		entry.settings.point = keptPoint
+	else
+		entry.settings.point = nil
+	end
+	if keptRangePoint ~= nil then
+		entry.settings.rangePoint = keptRangePoint
+	else
+		entry.settings.rangePoint = nil
+	end
+	if active == index then
+		ApplySettings(entry.settings)
+		RequestProfileRefresh()
+	end
+	return true
+end
+
+function ns.RenameProfile(index, name)
+	index = tonumber(index)
+	local db = ns.db
+	local profiles = db and type(db.profiles) == "table" and db.profiles
+	local entry = profiles and profiles[index]
+	if not IsProfileIndex(index) or type(entry) ~= "table" then
+		return nil
+	end
+	entry.name = CleanProfileName(name, index)
+	return entry.name
+end
+
+function ns.SelectProfileCommand(index)
+	index = tonumber(index)
+	if not IsProfileIndex(index) then
+		return
+	end
+	local name = ns.ProfileName(index)
+	local label
+	if name == DefaultProfileName(index) then
+		label = "Config " .. tostring(index)
+	else
+		label = string.format("Config %d (%s)", index, name)
+	end
+	if ns.ActiveProfile() == index then
+		ns.Print(label .. " is already active.")
+		return
+	end
+	if ns.RequestProfileSwitch(index) then
+		ns.Print(label .. " active.")
+	end
+end
+
+-- Glow styles that the code can actually play: Double pulse plus the eight
+-- ready-area styles (our own textures).
+local function GlowStyleKnown(style)
+	for _, entry in ipairs(ns.MELEE_GLOW_STYLES) do
+		if entry.value == style then
+			return true
+		end
+	end
+	return false
+end
+
+-- Repairs the melee glow style of one settings table (the live db or a stored
+-- config). Removed styles ("sun", "sunrays", "button", "proc", "pixel",
+-- "autocast") or anything unknown fall back to Double pulse.
+local function FixGlowStyle(settings)
+	if type(settings) ~= "table" then
+		return
+	end
+	local style = settings.meleeGlowStyle
+	if style == nil then
+		return
+	end
+	if not GlowStyleKnown(style) then
+		settings.meleeGlowStyle = "sunpulse"
+	end
+end
+
+local function PatchStoredGlowStyles(db, version)
+	if type(db.profiles) ~= "table" then
+		return
+	end
+	for index = 1, ns.PROFILE_COUNT do
+		local entry = db.profiles[index]
+		if type(entry) == "table" and type(entry.settings) == "table" then
+			FixGlowStyle(entry.settings)
+			if version < 10 then
+				-- The MELEE READY text is no longer an option: single-bar mode
+				-- always shows it, so the stored key goes away with its UI.
+				entry.settings.meleeReadyText = nil
+			end
+		end
+	end
+end
+
 function ns.LoadSaved()
-	if type(HunterSwingForeverDB) ~= "table" then
+	local existing = type(HunterSwingForeverDB) == "table"
+	if not existing then
 		HunterSwingForeverDB = {}
 	end
 	local db = HunterSwingForeverDB
 
 	local version = tonumber(db.configVersion) or 1
+	local hadVersion = existing and type(db.configVersion) == "number"
 	if version < 2 then
 		if db.font == "Fonts\\ARIALN.TTF" then
 			db.font = DEFAULTS.font
@@ -373,9 +1003,28 @@ function ns.LoadSaved()
 			db.calib.stand = {}
 		end
 	end
+	if version < 8 then
+		-- Existing players keep the single bar until they pick the stacked one.
+		if hadVersion and db.meleeBar == nil then
+			db.meleeBar = "off"
+		end
+	end
+	if version < 9 then
+		-- 14 px is the new default; only players still on the old 10 px default move.
+		if ns.PlainNumber(db.meleeBarHeight) == 10 then
+			db.meleeBarHeight = DEFAULTS.meleeBarHeight
+		end
+	end
+	if version < 10 then
+		-- The "MELEE READY text" option is gone: the single bar always shows it.
+		db.meleeReadyText = nil
+	end
 
 	Merge(db, DEFAULTS)
-	db.configVersion = 7
+	-- Same repair as the live keys, or LoadActiveProfile puts the old style back.
+	FixGlowStyle(db)
+	PatchStoredGlowStyles(db, version)
+	db.configVersion = 10
 
 	local calib = db.calib
 	db.calib = {
@@ -391,6 +1040,10 @@ function ns.LoadSaved()
 
 	ns.db = db
 	ns.ResetMedian()
+	-- Future migrations that rewrite a config key must also patch
+	-- db.profiles[i].settings, or LoadActiveProfile below undoes them.
+	ns.EnsureProfiles()
+	ns.LoadActiveProfile()
 end
 
 function ns.ResetSaved()
@@ -400,21 +1053,31 @@ function ns.ResetSaved()
 	local keepSeen = tonumber(old.whatsNewSeen) or 0
 	local keepCalib = ns.Copy(old.calib or DEFAULTS.calib)
 	local keepLog = ns.Copy(old.shotLog or {})
+	local keepActive = ns.ActiveProfile()
+	local keepProfiles = type(old.profiles) == "table" and Copy(old.profiles) or nil
 
 	local db = {}
 	Merge(db, DEFAULTS)
-	db.configVersion = 7
+	db.configVersion = 10
 	db.point = keepPoint
 	db.rangePoint = keepRangePoint
 	db.whatsNewSeen = keepSeen
 	db.calib = { stand = CleanMeasures(keepCalib.stand), early = CleanMeasures(keepCalib.early), missed = CleanMeasures(keepCalib.missed) }
 	db.shotLog = CleanShotLog(keepLog)
 	db.recording = old.recording == true
+	db.rangeAutoMeleeZero = old.rangeAutoMeleeZero == true
 	db.recordLog = type(old.recordLog) == "table" and old.recordLog or {}
 
 	HunterSwingForeverDB = db
 	ns.db = db
 	ns.ResetMedian()
+	-- The saved configs stay untouched until the player clicks Save: closing
+	-- without saving restores the saved config instead of losing it.
+	db.activeProfile = keepActive
+	if keepProfiles then
+		db.profiles = keepProfiles
+	end
+	ns.EnsureProfiles()
 end
 
 function ns.ApplyCleanPreset()

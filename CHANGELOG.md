@@ -1,5 +1,51 @@
 # Changelog
 
+## 1.2.0 - 2026-12-12
+
+This update was built with today's **Survival Hunters** in mind, to make tracking your **melee swings** and weaving feel much smoother and more enjoyable in combat. Our goal is to let every hunter shape the addon as closely as possible to the way they like to play — whether you prefer a minimal bar, a dedicated melee timer, or a quick visual cue the instant your next melee hit is ready.
+
+If you have ideas, tweaks, or suggestions to make Hunter Swing Forever even better, feel free to leave a comment directly on the **CurseForge** addon page — we read everything!
+
+### New
+- **Dedicated Melee bar (Two-bar mode)** tailored for Survival and melee weaving: stack a second gold melee timer above or below your Auto Shot bar, with configurable height, width, countdown, weapon icon, off-hand swing stripe, Raptor Strike queue highlight, out-of-reach dimming, and visibility rules (**While I swing**, **While I swing, then MELEE READY**, **In melee range in combat**, **Always in combat**, **Always**). Existing players keep their single-bar setup untouched and get a one-time popup to try the melee bar.
+- **9 custom melee-ready animations**: **Double pulse**, **Letter glow**, **Text aura**, **Soul Burst**, **Arcane Reveal**, **Impact**, **Twin Blades**, **Ascension**, and **Celestial** — playing directly on **MELEE READY** (or inside the melee bar in bar-only modes) with adjustable duration, strict element-height bounds, and a **Test glow** button.
+- **2 saved configs with Share (Export / Import)** and `/hsf 1` / `/hsf 2` shortcuts: keep two separate setups (for example Survival vs Marksmanship), name them, and share configs with other hunters via copy-paste strings (bar positions stay local to your screen).
+- **Explicit Save button (Edit Mode style)**: tweak anything live, preview presets, or even click **Reset all settings** without losing your saved config; closing `/hsf` or switching configs with unsaved edits asks whether to **Save** or **Don't save**.
+- **Redesigned Customize tab**: searchable sidebar, live pinned **Swinging** / **Ready** snapshots drawn by the real bar, 4 border styles (**Fine**, **Black outline**, **Outline + hard shadow**, **Separate blocks**) with custom border thickness and shadow offset, **Show the bar** idle visibility modes with configurable **Idle opacity**, and automatic support for **LibSharedMedia** fonts installed by other addons.
+
+### Tweak
+- Reworked Quick Setup and Customize preview cards to fit and center every bar + range layout cleanly inside its frame (including **Side wing** with non-overlapping two-line text and readable timers).
+- Clicking anywhere on Customize sidebar category buttons or checkbox labels now responds cleanly.
+- Reduced per-frame work on the bar update path by caching colour, alpha, and text writes.
+
+### Bugfix
+- Fixed unsaved edits and bar positions being overwritten or left behind when switching configs (`/hsf 1`, `/hsf 2`) or closing with **Don't save**.
+- Fixed stale target range bands persisting after changing targets, lingering melee-ready glows after swapping weapons, and `autoRangedCombat` restore state being lost on failed restores or resets.
+- Fixed ammo percentages and shots-to-kill estimates briefly reflecting the previous ammo or weapon after a gear swap.
+
+### Français
+
+Cette mise à jour a été pensée pour s'adapter aux **Chasseurs Survie** d'aujourd'hui et rendre le suivi du **melee swing** (et du melee weaving) beaucoup plus agréable et naturel en combat. L'idée est de donner à chaque chasseur la possibilité de configurer l'addon au plus proche de ce qu'il aime — barre épurée ou classique, une barre ou deux barres, styles de bordures, polices, ou alerte visuelle rapide dès que la mêlée est prête.
+
+Si vous avez des suggestions ou des retours pour améliorer Hunter Swing Forever, n'hésitez pas à les laisser directement en commentaire sur la page **CurseForge** de l'addon !
+
+#### Nouveautés
+- **Barre de mêlée dédiée (mode Deux barres)** pensée pour la spé Survie et le weaving : empilez un second timer doré au-dessus ou en dessous de la barre d'Auto Shot, avec hauteur, largeur, compte à rebours, icône d'arme, suivi de la main gauche, mise en évidence de *Frappe du raptor*, atténuation hors portée et modes d'affichage (**While I swing**, **While I swing, then MELEE READY**, **In melee range, in combat**, **Always in combat**, **Always**). Les joueurs existants conservent leur configuration une barre par défaut avec une proposition unique à la mise à jour.
+- **9 animations visuelles « Melee Ready »** créées sur mesure : **Double pulse**, **Letter glow**, **Text aura**, **Soul Burst**, **Arcane Reveal**, **Impact**, **Twin Blades**, **Ascension** et **Celestial**, déclenchées directement sur **MELEE READY** (ou dans la barre en mode barre seule), avec durée réglable, hauteur strictement contenue dans l'élément et bouton **Test glow**.
+- **2 configurations enregistrées + Partage (Export / Import)** et raccourcis `/hsf 1` / `/hsf 2` : gardez deux setups distincts (par exemple Survie et Précision), renommez-les et partagez vos réglages par copier-coller sans déplacer la barre du destinataire.
+- **Bouton `Save` explicite (façon Mode Édition)** : testez vos réglages ou même **Reset all settings** sans écraser votre configuration ; fermer `/hsf` ou changer de config avec des changements non enregistrés propose de sauvegarder ou d'annuler.
+- **Refonte de l'onglet Customize** : barre latérale avec recherche, aperçus figés **Swinging** / **Ready** rendus par la vraie barre, 4 styles de bordures (**Fine**, **Black outline**, **Outline + hard shadow**, **Separate blocks**) avec épaisseur et décalage d'ombre réglables, modes d'affichage au repos avec **Idle opacity**, et détection automatique des polices **LibSharedMedia**.
+
+#### Améliorations
+- Recentrage exact des aperçus dans Quick Setup et Customize (plus de débordement sur **Side wing**, texte sur deux lignes lisible sans chevauchement et timers non tronqués).
+- Correction des clics sur le texte des catégories de la barre latérale et des libellés de cases à cocher dans `/hsf`.
+- Allègement du travail par frame en mettant en cache les mises à jour de couleur, d'opacité et de texte.
+
+#### Corrections
+- Correction des changements non enregistrés et des positions de barre lors du passage entre configurations (`/hsf 1`, `/hsf 2`) ou à l'annulation via **Don't save**.
+- Correction d'une bande de portée conservée après un changement de cible, d'une animation persistante après un changement d'arme, et du suivi de restauration de `autoRangedCombat` après un échec ou un reset.
+- Correction du pourcentage de munitions et de l'estimation des tirs restants qui pouvaient refléter l'ancien équipement juste après un changement d'arme ou de projectiles.
+
 ## 1.1.3 - 2026-12-04
 
 ### Bugfix

@@ -6,6 +6,10 @@ local shots = {
 }
 ns.shots = shots
 
+function ns.InvalidateAverageShot()
+	shots.average, shots.lastRead = nil, 0
+end
+
 function ns.UpdateAverageShot(now)
 	if now - shots.lastRead < 2 then
 		return

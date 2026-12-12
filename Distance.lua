@@ -381,21 +381,28 @@ end
 
 local function WriteAutoRangedCVar(want)
 	if type(SetCVar) ~= "function" or range.amBlocked then
-		return
+		return false
 	end
-	if ReadAutoRangedCVar() ~= want then
-		pcall(SetCVar, CVAR_AUTO_RANGED, want)
+	local current = ReadAutoRangedCVar()
+	if current == nil then return false end
+	if current ~= want then
+		local ok = pcall(SetCVar, CVAR_AUTO_RANGED, want)
+		if not ok then return false end
+		-- An unreadable result after a write must not erase a restore obligation.
+		if want == "0" and ns.db then ns.db.rangeAutoMeleeZero = true end
+		if ReadAutoRangedCVar() ~= want then return false end
 	end
 	if ns.db then
 		ns.db.rangeAutoMeleeZero = (want == "0")
 	end
+	return true
 end
 
 function ns.RestoreAutoMelee()
 	if range.amLast == "0" or (ns.db and ns.db.rangeAutoMeleeZero) then
-		WriteAutoRangedCVar("1")
+		if not WriteAutoRangedCVar("1") then return end
 	end
-	range.amLast = nil
+	range.amLast, range.amRetryAt = nil, nil
 end
 
 function ns.SyncAutoMelee()
@@ -419,9 +426,12 @@ local function UpdateAutoMelee(band, settling)
 	else
 		want = "1"
 	end
-	if want ~= range.amLast then
-		range.amLast = want
-		WriteAutoRangedCVar(want)
+	if want ~= range.amLast and (not range.amRetryAt or range.last >= range.amRetryAt) then
+		if WriteAutoRangedCVar(want) then
+			range.amLast, range.amRetryAt = want, nil
+		else
+			range.amLast, range.amRetryAt = nil, range.last + 1
+		end
 	end
 end
 
@@ -500,7 +510,14 @@ function ns.SniperUses(now)
 	return sniper.uses
 end
 
+local function ClearRangeState()
+	range.band, range.state, range.held = nil, nil, nil
+	range.pending, range.pendingSince = nil, 0
+	range.lo, range.hi, range.distance = nil, nil, nil
+end
+
 function ns.OnTargetChanged(now)
+	ClearRangeState()
 	range.targetAt = now or GetTime()
 	range.fresh = false
 	range.last = 0
@@ -550,14 +567,6 @@ function ns.FormatDistance(state, lo, hi, mode)
 		return string.format("~%d yd", math.floor((lo + hi) / 2 + 0.5))
 	end
 	return string.format("%d-%d yd", lo, hi)
-end
-
-local function ClearRangeState()
-	range.band = nil
-	range.state = nil
-	range.lo = nil
-	range.hi = nil
-	range.distance = nil
 end
 
 local function DetectBand(now)

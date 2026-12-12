@@ -12,6 +12,7 @@ local T = {
 	HELD_UP = 1.2,
 	MAX_SWING = 10,
 	MELEE_GRACE = 0.5,
+	MELEE_IDLE = 3,
 	LOG_MAX = 40,
 	GAPS_MAX = 10,
 	DEMO_CYCLE = 3.0,
@@ -19,6 +20,7 @@ local T = {
 	INTERRUPT_MIN_LAG = 0.04,
 	FAILURE_EARLY = 0.5,
 	FEIGN_ID = 5384,
+	RAPTOR_ID = 2973,
 	STOP_GRACE = 0.1,
 	STOP_LEAD = 0.06,
 	MOVE_CONFIRM = 0.03,
@@ -94,6 +96,10 @@ local timing = {
 	lastMelee = nil,
 	meleeSpeed = nil,
 	meleeAuto = false,
+	mh = { start = nil, dur = nil },
+	oh = { start = nil, dur = nil },
+	raptorQueued = false,
+	raptorSpellID = nil,
 	broken = false,
 	heldUp = false,
 	moved = false,
@@ -211,6 +217,34 @@ local function IsFeignSpell(spellID)
 	end
 	local feignName = SpellName(T.FEIGN_ID)
 	return feignName ~= nil and SpellName(id) == feignName
+end
+
+local function IsRaptorSpell(spellID)
+	local id = ns.PlainNumber(spellID)
+	if not id then
+		return false
+	end
+	if id == T.RAPTOR_ID then
+		return true
+	end
+	local raptorName = SpellName(T.RAPTOR_ID)
+	return raptorName ~= nil and SpellName(id) == raptorName
+end
+
+local function CurrentSpellPlain(spellID)
+	local getter
+	if C_Spell and type(C_Spell.IsCurrentSpell) == "function" then
+		getter = C_Spell.IsCurrentSpell
+	elseif type(_G.IsCurrentSpell) == "function" then
+		getter = _G.IsCurrentSpell
+	else
+		return nil
+	end
+	local ok, result = ns.SafeCall(getter, spellID)
+	if not ok then
+		return nil
+	end
+	return ns.PlainTrue(result)
 end
 
 function ns.ClassifyError(first, second)
@@ -1099,12 +1133,31 @@ function ns.OnRangedSwing(duration)
 	end
 end
 
-function ns.OnMeleeSwing(duration)
+local function StoreSwing(hand, now, reported)
+	hand.start = now
+	hand.dur = reported
+end
+
+local function ClearRaptorQueue()
+	timing.raptorQueued = false
+	timing.raptorSpellID = nil
+end
+
+function ns.OnMeleeSwing(duration, swingType)
 	local now = GetTime()
+	local hand = ns.PlainNumber(swingType)
 	timing.lastMelee = now
 	local reported = ns.PlainNumber(duration)
 	if reported and reported > 0 and reported <= T.MAX_SWING then
 		timing.meleeSpeed = reported
+	else
+		reported = nil
+	end
+	if hand == 1 then
+		StoreSwing(timing.oh, now, reported)
+	else
+		StoreSwing(timing.mh, now, reported)
+		ClearRaptorQueue()
 	end
 	timing.feignArmed = false
 	timing.broken = true
@@ -1120,6 +1173,11 @@ function ns.OnMeleeSwing(duration)
 end
 
 function ns.OnSpellSent(guid, spellID, now)
+	if IsRaptorSpell(spellID) then
+		timing.raptorQueued = true
+		timing.raptorSpellID = ns.PlainNumber(spellID)
+		return
+	end
 	if ns.PlainNumber(spellID) ~= T.SPELL_ID then
 		return
 	end
@@ -1154,6 +1212,9 @@ end
 
 function ns.OnCastEnd(guid, spellID, interrupted, now)
 	now = now or GetTime()
+	if IsRaptorSpell(spellID) then
+		ClearRaptorQueue()
+	end
 	local key = PlainString(guid)
 	if move.aimKey and IsAimedSpell(spellID) then
 		local match = key or true
@@ -1188,6 +1249,9 @@ end
 
 function ns.OnSpellSucceeded(spellID, guid, now)
 	now = now or GetTime()
+	if IsRaptorSpell(spellID) then
+		ClearRaptorQueue()
+	end
 	ns.OnCastEnd(guid, spellID, false, now)
 	if IsFeignSpell(spellID) and FeignResets() and timing.speed then
 		timing.cycleStart = now
@@ -1295,6 +1359,9 @@ end
 
 function ns.SetMeleeAuto(running)
 	timing.meleeAuto = running and true or false
+	if not timing.meleeAuto then
+		ClearRaptorQueue()
+	end
 end
 
 function ns.OnAttackSpeedChange(kind)
@@ -1309,6 +1376,9 @@ function ns.OnAttackSpeedChange(kind)
 end
 
 function ns.MeleeActive(now)
+	if ns.db and ns.db.meleeBar == "stack" then
+		return false
+	end
 	if timing.lastMelee then
 		local speed = timing.meleeSpeed or 2
 		if now - timing.lastMelee < speed + T.MELEE_GRACE
@@ -1321,6 +1391,79 @@ function ns.MeleeActive(now)
 		return true
 	end
 	return false
+end
+
+function ns.ClearMeleeSwings()
+	timing.lastMelee = nil
+	timing.mh.start = nil
+	timing.mh.dur = nil
+	timing.oh.start = nil
+	timing.oh.dur = nil
+	ClearRaptorQueue()
+end
+
+function ns.MeleeSwingInfo(hand, now)
+	local state
+	if hand == "main" then
+		state = timing.mh
+	elseif hand == "off" then
+		state = timing.oh
+	else
+		return nil
+	end
+	local start = ns.PlainNumber(state.start)
+	if not start then
+		return nil
+	end
+	local dur = ns.PlainNumber(state.dur) or ns.PlainNumber(timing.meleeSpeed) or 2
+	if dur <= 0 then
+		return nil
+	end
+	now = ns.PlainNumber(now) or GetTime()
+	local elapsed = now - start
+	if elapsed < 0 then
+		elapsed = 0
+	end
+	if elapsed > dur + T.MELEE_IDLE then
+		return nil
+	end
+	local left = dur - elapsed
+	if left < 0 then
+		left = 0
+	end
+	local progress = elapsed / dur
+	if progress > 1 then
+		progress = 1
+	end
+	return progress, left, dur
+end
+
+function ns.HasOffHandSwing(now)
+	return ns.MeleeSwingInfo("off", now) ~= nil
+end
+
+function ns.MeleeInRange()
+	local band = ns.range and ns.range.band
+	if band == "MELEE" then
+		return true
+	end
+	if type(band) == "string" then
+		return false
+	end
+	return nil
+end
+
+function ns.MeleeQueued()
+	return timing.raptorQueued
+end
+
+function ns.OnCurrentSpellChanged()
+	if not timing.raptorQueued then
+		return
+	end
+	if CurrentSpellPlain(timing.raptorSpellID or T.RAPTOR_ID) == false then
+		ClearRaptorQueue()
+	end
 end
 
 function ns.ReportMovement()
