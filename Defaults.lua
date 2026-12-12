@@ -7,13 +7,13 @@ ns.WHATS_NEW_VERSION = 1
 
 local DEFAULTS = {
 	width = 220,
-	barHeight = 10,
-	fontSize = 12,
-	smallFontSize = 10,
+	barHeight = 18,
+	fontSize = 14,
+	smallFontSize = 12,
 	font = "Fonts\\2002B.ttf",
-	outline = "",
-	layout = "standard",
-	barIcon = "off",
+	outline = "THICKOUTLINE",
+	layout = "clean",
+	barIcon = "autoshot",
 	texture = "Interface\\Buttons\\WHITE8X8",
 	gradient = true,
 	opacity = 100,
@@ -31,7 +31,7 @@ local DEFAULTS = {
 	showMelee = true,
 	meleeBar = "stack",
 	meleeBarPosition = "below",
-	meleeBarShow = "swing",
+	meleeBarShow = "ready",
 	meleeBarHeight = 14,
 	meleeBarWidth = 0,
 	meleeBarCountdown = true,
@@ -40,7 +40,7 @@ local DEFAULTS = {
 	meleeBarRaptor = true,
 	meleeBarDim = true,
 	meleeBarGlow = true,
-	meleeGlowStyle = "sunpulse",
+	meleeGlowStyle = "twinblades",
 	meleeGlowDuration = 1,
 	borderStyle = "fine",
 	borderSize = 0,
@@ -49,11 +49,11 @@ local DEFAULTS = {
 	showStandBar = true,
 	ammoDisplay = "percent",
 	rangeEnabled = true,
-	rangeStyle = "text",
+	rangeStyle = "pill",
 	rangeText = true,
 	rangeCombatOnly = false,
 	rangeWhenIdle = true,
-	rangePosition = "belowRight",
+	rangePosition = "above",
 	rangeDistance = "bracket",
 	rangeSniperPips = true,
 	rangeAutoMeleeStop = false,
@@ -939,7 +939,7 @@ end
 
 -- Repairs the melee glow style of one settings table (the live db or a stored
 -- config). Removed styles ("sun", "sunrays", "button", "proc", "pixel",
--- "autocast") or anything unknown fall back to Double pulse.
+-- "autocast") or anything unknown fall back to the default glow style.
 local function FixGlowStyle(settings)
 	if type(settings) ~= "table" then
 		return
@@ -949,7 +949,7 @@ local function FixGlowStyle(settings)
 		return
 	end
 	if not GlowStyleKnown(style) then
-		settings.meleeGlowStyle = "sunpulse"
+		settings.meleeGlowStyle = DEFAULTS.meleeGlowStyle
 	end
 end
 
@@ -1021,6 +1021,12 @@ function ns.LoadSaved()
 	end
 
 	Merge(db, DEFAULTS)
+	if not hadVersion then
+		-- Fresh installs already start with the ready-to-play Clean + Range Pill
+		-- + stacked melee bar setup, so legacy upgrade popups stay silent.
+		db.whatsNewSeen = ns.WHATS_NEW_VERSION
+		db.meleeBarOffered = true
+	end
 	-- Same repair as the live keys, or LoadActiveProfile puts the old style back.
 	FixGlowStyle(db)
 	PatchStoredGlowStyles(db, version)

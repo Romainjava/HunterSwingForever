@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.1 - 2026-12-12
+
+### Tweak
+- Fresh installs now start ready-to-play out of the box with our recommended Survival / weaving setup: **Clean + Ammo & Timer** bar (`18 px`, weapon icon, `14 / 12` thick-outline text), **Pill badge** range indicator above the bar, and **Two bars** melee timer in **While I swing, then MELEE READY** mode with the **Twin Blades** ready animation. Existing players keep their saved configuration untouched.
+
+### Français
+
+#### Améliorations
+- Les nouvelles installations démarrent désormais directement prêtes à jouer avec la configuration recommandée pour Survie / weaving : barre **Clean + Ammo & Timer** (`18 px`, icône d'arme, texte `14 / 12` en contour épais), indicateur de portée **Pill badge** au-dessus de la barre, et barre de mêlée **Two bars** en mode **While I swing, then MELEE READY** avec l'animation **Twin Blades**. Les joueurs existants conservent leur configuration enregistrée sans modification.
+
 ## 1.2.0 - 2026-12-12
 
 This update was built with today's **Survival Hunters** in mind, to make tracking your **melee swings** and weaving feel much smoother and more enjoyable in combat. Our goal is to let every hunter shape the addon as closely as possible to the way they like to play — whether you prefer a minimal bar, a dedicated melee timer, or a quick visual cue the instant your next melee hit is ready.
