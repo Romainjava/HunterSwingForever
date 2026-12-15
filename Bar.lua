@@ -170,12 +170,9 @@ local function ApplyFont(fontString, size, forceOutline)
 	if forceOutline and outline == "" then
 		outline = "OUTLINE"
 	end
-	local ok, applied = pcall(fontString.SetFont, fontString, path, size, outline)
-	if not ok or applied == false then
-		-- The client says the file is missing (addon disabled, font deleted):
-		-- never leave the text blank.
-		pcall(fontString.SetFont, fontString, ns.FALLBACK_FONT, size, outline)
-	end
+	-- A font that cannot load (addon disabled, font deleted) falls back to a
+	-- readable font instead of leaving the text blank.
+	ns.SetFontSafe(fontString, path, size, outline)
 	if type(fontString.SetWordWrap) == "function" then
 		fontString:SetWordWrap(false)
 	end
@@ -930,10 +927,7 @@ end
 -- would paint a black ring exactly where the white is meant to show.
 local function ApplyGlowFont(fontString, size)
 	local path = ns.FontPath(ns.db and ns.db.font)
-	local ok, applied = pcall(fontString.SetFont, fontString, path, size, "")
-	if not ok or applied == false then
-		pcall(fontString.SetFont, fontString, ns.FALLBACK_FONT, size, "")
-	end
+	ns.SetFontSafe(fontString, path, size, "")
 	if type(fontString.SetWordWrap) == "function" then
 		fontString:SetWordWrap(false)
 	end

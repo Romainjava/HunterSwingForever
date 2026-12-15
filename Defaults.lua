@@ -472,6 +472,43 @@ function ns.FontPath(value)
 	return ns.FALLBACK_FONT
 end
 
+-- On Classic "Forever" clients SetFont can return nil whether or not the file
+-- loaded, and a failed SetFont leaves the FontString with no font (blank text).
+-- Only GetFont() on the same object tells the truth.
+local function TryFontPath(fontString, path, size, outline)
+	if type(path) ~= "string" or path == "" or type(fontString.SetFont) ~= "function" or type(fontString.GetFont) ~= "function" then
+		return false
+	end
+	local ok, applied = pcall(fontString.SetFont, fontString, path, size, outline)
+	local got, current = pcall(fontString.GetFont, fontString)
+	return ok and applied ~= false and got and type(current) == "string" and current ~= ""
+end
+
+-- Sets `path` on a FontString and, when the file cannot be loaded (addon
+-- removed, font deleted), falls back to a readable font instead of leaving the
+-- text blank. Returns true only when `path` itself was applied.
+function ns.SetFontSafe(fontString, path, size, outline)
+	outline = outline or ""
+	if TryFontPath(fontString, path, size, outline) then
+		return true
+	end
+	local fallbacks = {
+		ns.FALLBACK_FONT,
+		type(STANDARD_TEXT_FONT) == "string" and STANDARD_TEXT_FONT or "",
+		"Fonts\\FRIZQT__.TTF",
+	}
+	local tried = {}
+	for _, fallback in ipairs(fallbacks) do
+		if fallback ~= "" and not tried[fallback] then
+			tried[fallback] = true
+			if TryFontPath(fontString, fallback, size, outline) then
+				return false
+			end
+		end
+	end
+	return false
+end
+
 local function IsFiniteNumber(value)
 	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
 end

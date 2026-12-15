@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.2 - 2026-12-15
+
+### Fixed
+- Fonts that cannot load (for example a LibSharedMedia font whose addon was removed) no longer leave the swing bar text, the glow text or the font menu preview blank: the text falls back to a readable font.
+
+### Français
+
+#### Corrections
+- Les polices qui ne peuvent pas être chargées (par exemple une police LibSharedMedia dont l'addon a été supprimé) ne laissent plus le texte de la barre de swing, le texte du halo lumineux ou l'aperçu du menu des polices vide : le texte bascule sur une police lisible.
+
 ## 1.2.1 - 2026-12-12
 
 ### Tweak

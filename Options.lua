@@ -2649,8 +2649,10 @@ local function BuildWindow()
 			if fontEntry then
 				row.text:SetText(fontEntry.label)
 				if row.button.hsfFontValue ~= fontEntry.value then
-					local ok, loaded = pcall(row.sample.SetFont, row.sample, fontEntry.value, 12, "")
-					row.sample:SetText(ok and loaded ~= false and "Aa 1.23" or "")
+					-- A font that cannot load falls back to a readable face
+					-- instead of showing an empty sample.
+					ns.SetFontSafe(row.sample, fontEntry.value, 12, "")
+					row.sample:SetText("Aa 1.23")
 				end
 				row.button.hsfFontValue = fontEntry.value
 				row.button:Show()
@@ -3068,7 +3070,7 @@ local function BuildWindow()
 	if nameFont and type(nameBox.SetFontObject) == "function" then
 		nameBox:SetFontObject(nameFont)
 	elseif type(nameBox.SetFont) == "function" then
-		nameBox:SetFont(ns.FontPath(ns.db.font), 12, "")
+		ns.SetFontSafe(nameBox, ns.FontPath(ns.db.font), 12, "")
 	end
 	local nameLabel = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	nameLabel:SetPoint("TOPLEFT", content, "TOPLEFT", 0, ctx.y)
@@ -3190,7 +3192,7 @@ local function BuildWindow()
 		if editFont and type(edit.SetFontObject) == "function" then
 			edit:SetFontObject(editFont)
 		elseif type(edit.SetFont) == "function" then
-			edit:SetFont("Fonts\\FRIZQT__.TTF", 12, "")
+			ns.SetFontSafe(edit, "Fonts\\FRIZQT__.TTF", 12, "")
 		end
 		edit:SetMultiLine(true)
 		edit:SetAutoFocus(false)
